@@ -25,12 +25,12 @@ sealed class Updater
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
     const string AssetName = "DynamicIsland.exe";
     const string HashPrefix = "sha256:";
-    const int MaxNotes = 40;
     const int BufferSize = 1 << 16;
     const int CleanUpAttempts = 10;
     internal const long MaxAssetBytes = 256L * 1024 * 1024;
     static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30);
     static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(15);
+    static readonly TimeSpan PublicNotesTimeout = TimeSpan.FromSeconds(4);
     static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
     static readonly TimeSpan CleanUpRetry = TimeSpan.FromSeconds(1);
@@ -38,20 +38,22 @@ sealed class Updater
     internal static async Task<string> ReadReleaseAsync(string repository, CancellationToken token, string assetName = AssetName)
     {
         if (!IsRepository(repository)) throw new ArgumentException("Invalid update repository.", nameof(repository));
-        using var response = await Http.GetAsync($"https://api.github.com/repos/{repository}/releases/latest", token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases/latest");
+        request.Headers.Accept.ParseAdd("application/vnd.github.full+json");
+        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
         bool rateLimited = response.StatusCode == HttpStatusCode.TooManyRequests
             || response.StatusCode == HttpStatusCode.Forbidden
                 && response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
                 && remaining.Contains("0");
-        if (rateLimited) return await ReadPublicReleaseAsync(repository, assetName, token);
+        if (rateLimited) return await ReadPublicReleaseAsync(repository, assetName, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(token);
+        return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
     }
 
     static async Task<string> ReadPublicReleaseAsync(string repository, string assetName, CancellationToken token)
     {
         var latest = new Uri($"https://github.com/{repository}/releases/latest");
-        using var redirect = await Http.GetAsync(latest, token);
+        using var redirect = await Http.GetAsync(latest, token).ConfigureAwait(false);
         string tagPrefix = $"/{repository}/releases/tag/";
         if (redirect.StatusCode != HttpStatusCode.Found || redirect.Headers.Location is not { } location
             || !Uri.TryCreate(latest, location, out var release) || !IsHttps(release)
@@ -63,27 +65,49 @@ sealed class Updater
         if (!Regex.IsMatch(tag, @"\Av?\d+(?:\.\d+){1,3}\z", RegexOptions.CultureInvariant))
             throw new InvalidDataException("Unexpected public release tag.");
 
+        Task<string?> notes = ReadPublicNotesAsync(release, token);
+        object[] assets = await ReadPublicAssetsAsync(repository, tag, assetName, token).ConfigureAwait(false);
+        return JsonSerializer.Serialize(new { tag_name = tag, body_html = await notes.ConfigureAwait(false), assets });
+    }
+
+    static async Task<string?> ReadPublicNotesAsync(Uri release, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(PublicNotesTimeout);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, release);
+            request.Headers.Accept.ParseAdd("text/html");
+            using var response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            string page = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            return ReleaseNotes.ExtractDescription(page);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or RegexMatchTimeoutException)
+        {
+            return null;
+        }
+    }
+
+    static async Task<object[]> ReadPublicAssetsAsync(string repository, string tag, string assetName, CancellationToken token)
+    {
         string assetsPage = $"https://github.com/{repository}/releases/expanded_assets/{tag}";
         using var request = new HttpRequestMessage(HttpMethod.Get, assetsPage);
         request.Headers.Accept.ParseAdd("text/html");
-        using var assetList = await Http.SendAsync(request, token);
+        using var assetList = await Http.SendAsync(request, token).ConfigureAwait(false);
         assetList.EnsureSuccessStatusCode();
-        string html = await assetList.Content.ReadAsStringAsync(token);
+        string html = await assetList.Content.ReadAsStringAsync(token).ConfigureAwait(false);
         // Tie the displayed digest to the exact asset name, never to the order of assets on the page.
         string pattern = @"aria-label=""Copy to clipboard digest for " + Regex.Escape(assetName)
             + @"""[^>]*\bvalue=""(sha256:[0-9a-fA-F]{64})""";
         var digest = Regex.Match(html, pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        if (!digest.Success) return JsonSerializer.Serialize(new { tag_name = tag, assets = Array.Empty<object>() });
+        if (!digest.Success) return [];
 
         var address = new Uri($"https://github.com/{repository}/releases/download/{tag}/{assetName}");
-        using var file = await OpenDownloadAsync(address, token, HttpMethod.Head);
+        using var file = await OpenDownloadAsync(address, token, HttpMethod.Head).ConfigureAwait(false);
         file.EnsureSuccessStatusCode();
         long size = file.Content.Headers.ContentLength ?? throw new InvalidDataException("Missing release asset size.");
-        return JsonSerializer.Serialize(new
-        {
-            tag_name = tag,
-            assets = new[] { new { name = assetName, browser_download_url = address.AbsoluteUri, digest = digest.Groups[1].Value, size } },
-        });
+        return [new { name = assetName, browser_download_url = address.AbsoluteUri, digest = digest.Groups[1].Value, size }];
     }
 
     static Updater()
@@ -97,15 +121,6 @@ sealed class Updater
     DateTime _checkedAt;
 
     public static Version CurrentVersion { get; }
-    static readonly Lazy<string[]> LocalReleaseNotes = new(() =>
-    {
-        using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReleaseNotes.md");
-        if (stream is null) return [];
-        using var reader = new StreamReader(stream);
-        return ParseNotes(reader.ReadToEnd());
-    });
-    internal static string[] BundledNotes => LocalReleaseNotes.Value;
-
     public event Action? Changed;
 
     public Stage State { get; private set; } = Repository is { } repository && IsRepository(repository)
@@ -113,7 +128,7 @@ sealed class Updater
 
     public Version? LatestVersion { get; private set; }
 
-    public string[] Notes { get; private set; } = [];
+    public string Notes { get; private set; } = "";
 
     public int Percent { get; private set; }
 
@@ -140,7 +155,7 @@ sealed class Updater
             JsonElement release = document.RootElement;
             string tag = release.GetProperty("tag_name").GetString()!;
             LatestVersion = Normalize(Version.Parse(tag.TrimStart('v')));
-            Notes = release.TryGetProperty("body", out JsonElement body) ? ParseNotes(body.GetString() ?? "") : [];
+            Notes = ReleaseNotes.Read(release);
             if (LatestVersion <= CurrentVersion)
             {
                 SetState(Stage.Latest);
@@ -321,14 +336,6 @@ sealed class Updater
         State = stage;
         Changed?.Invoke();
     }
-
-    static string[] ParseNotes(string notes) => notes.Split('\n')
-        .Select(line => line.Trim())
-        .Where(line => line.Length > 2 && line[0] is '-' or '*' or '•' && line[1] == ' ')
-        .Select(line => line[2..].Replace("**", "").Replace("`", "").Trim())
-        .Where(line => line.Length > 0 && !line.Contains("http", StringComparison.OrdinalIgnoreCase))
-        .Take(MaxNotes)
-        .ToArray();
 
     static Version Normalize(Version version) => new(version.Major, version.Minor, Math.Max(version.Build, 0));
 

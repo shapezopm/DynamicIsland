@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -24,6 +25,8 @@ public partial class MainWindow
     bool _ringing, _urgent;
     bool _pauseIconShown = true;
     int _setupMinutes = 25, _shownSeconds = -1;
+    int _timerWheelRemainder;
+    TimeSpan _lastTimerWheel;
     bool _bubbleHovered, _bubblePressed;
 
     void ApplyTimerTint()
@@ -148,10 +151,19 @@ public partial class MainWindow
         RootMove.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, Ms(160)));
     }
 
-    void ShowSetup(int minutes)
+    void ShowSetup(int minutes, bool animate = true)
     {
         _setupMinutes = Math.Clamp(minutes, 1, MaxMinutes);
         SetupText.Text = _setupMinutes + ":00";
+        int matchingSlot = _presets[_presetSlot] == _setupMinutes ? _presetSlot : Array.IndexOf(_presets, _setupMinutes);
+        TimerPresetSegments.Set(matchingSlot, animate);
+        for (int i = 0; i < TimerPresetRow.Children.Count; i++)
+        {
+            var preset = TimerPresetRow.Children[i];
+            RowList.SetSuppressHover(preset, i == matchingSlot);
+            AutomationProperties.SetItemStatus(preset, i == matchingSlot ? "Выбран" : "");
+        }
+        if (TimerPresetRow.IsMouseOver) TimerPresetRow.FollowPointer();
     }
 
     int[] _presets = [5, 10, 15, 25, 45];
@@ -161,8 +173,10 @@ public partial class MainWindow
     {
         _presets = Settings.TimerPresets;
         _presetSlot = Settings.TimerPresetSlot;
-        ShowSetup(Settings.TimerLastMinutes);
-        RefreshPresetButtons();
+        TimerPresetSegments.Labels = string.Join('|', _presets);
+        for (int i = 0; i < TimerPresetRow.Children.Count; i++)
+            AutomationProperties.SetName(TimerPresetRow.Children[i], _presets[i] + " мин");
+        ShowSetup(Settings.TimerLastMinutes, animate: false);
     }
 
     void SelectPreset(int slot)
@@ -170,26 +184,20 @@ public partial class MainWindow
         _presetSlot = slot;
         Settings.TimerPresetSlot = slot;
         ShowSetup(_presets[slot]);
-        RefreshPresetButtons();
     }
 
-    void ChangeSetup(int delta)
-    {
-        ShowSetup(_setupMinutes + delta);
-        _presets[_presetSlot] = _setupMinutes;
-        Settings.TimerPresets = _presets;
-        RefreshPresetButtons();
-    }
+    void ChangeSetup(int delta) => ShowSetup(_setupMinutes + delta);
 
-    void RefreshPresetButtons()
+    void AdjustTimerWheel(int delta)
     {
-        for (int i = 0; i < TimerPresetRow.Children.Count && i < _presets.Length; i++)
-        {
-            var chip = (Button)TimerPresetRow.Children[i];
-            chip.Tag = i.ToString();
-            chip.Content = _presets[i] + " мин";
-            chip.Opacity = i == _presetSlot ? 1 : 0.55;
-        }
+        TimeSpan now = _clock.Elapsed;
+        if (now - _lastTimerWheel > TimeSpan.FromMilliseconds(350)
+            || Math.Sign(delta) != Math.Sign(_timerWheelRemainder)) _timerWheelRemainder = 0;
+        _lastTimerWheel = now;
+        _timerWheelRemainder += delta;
+        int minutes = _timerWheelRemainder / WheelDelta;
+        _timerWheelRemainder %= WheelDelta;
+        if (minutes != 0) ChangeSetup(minutes);
     }
 
     void TimerRow_Click(object sender, RoutedEventArgs e) => ShowPanel(_countdown.IsActive ? Panel.Timer : Panel.TimerSet);
@@ -199,6 +207,33 @@ public partial class MainWindow
     void TimerMore_Click(object sender, RoutedEventArgs e) => ChangeSetup(1);
 
     void TimerPreset_Click(object sender, RoutedEventArgs e) => SelectPreset(int.Parse((string)((Button)sender).Tag));
+
+    void TimerStart_MouseEnter(object sender, MouseEventArgs e) => AnimateTimerStartHover((Button)sender, true);
+
+    void TimerStart_MouseLeave(object sender, MouseEventArgs e) => AnimateTimerStartHover((Button)sender, false);
+
+    static void AnimateTimerStartHover(Button button, bool hovered)
+    {
+        if (button.Template.FindName("Surface", button) is not FrameworkElement surface
+            || button.Template.FindName("Shine", button) is not Border shine) return;
+
+        var scale = surface.RenderTransform as ScaleTransform;
+        if (scale == null) surface.RenderTransform = scale = new ScaleTransform();
+        double opacity = hovered ? 0.055 : 0;
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            scale.AnimateScale(null);
+            shine.BeginAnimation(OpacityProperty, null);
+            shine.Opacity = opacity;
+            return;
+        }
+
+        var duration = Ms(hovered ? 220 : 240);
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        scale.AnimateScale(new DoubleAnimation(scale.ScaleX, hovered ? 1.025 : 1, duration) { EasingFunction = ease });
+        shine.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(shine.Opacity, opacity, duration) { EasingFunction = ease });
+    }
 
     void TimerStart_Click(object sender, RoutedEventArgs e) { Settings.TimerLastMinutes = _setupMinutes; StartTimer(TimeSpan.FromMinutes(_setupMinutes)); }
 

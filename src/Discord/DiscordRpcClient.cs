@@ -49,6 +49,8 @@ public sealed class DiscordRpcClient : IDisposable
         _tokenFilePath = Path.Combine(dir, "rpc_token.json");
     }
 
+    internal Func<bool>? HasPluginConnection { get; set; }
+
     public bool IsConnected { get; private set; }
     public DiscordUser? Me { get; private set; }
     public VoiceState Voice { get; private set; } = EmptyVoiceState;
@@ -366,6 +368,15 @@ public sealed class DiscordRpcClient : IDisposable
 
             if (!authenticated)
             {
+                // Allow the local plugin to reconnect before requesting interactive authorization.
+                if (HasPluginConnection is { } hasPlugin)
+                {
+                    var pipe = _pipe;
+                    if (hasPlugin()) return;
+                    await Task.Delay(TimeSpan.FromSeconds(3), _cts.Token).ConfigureAwait(false);
+                    if (hasPlugin() || pipe is null || !ReferenceEquals(pipe, _pipe)) return;
+                }
+
                 var authResp = await SendCommandAsync("AUTHORIZE", new
                 {
                     client_id = StreamkitClientId,
@@ -399,6 +410,7 @@ public sealed class DiscordRpcClient : IDisposable
                 await QueryCurrentVoiceChannelAsync().ConfigureAwait(false);
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Log(ex);

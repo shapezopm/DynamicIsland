@@ -37,6 +37,41 @@ public partial class MainWindow
     bool _shapeDirty;
     bool _shadowDeferred;
     bool _callBubbleOnLeft;
+    bool _simplifiedAnimationEffects;
+    int _lateShapeFrames;
+    readonly DelayedAction _restoreAnimationEffects;
+
+    void ObservePlayerFrame(double elapsed)
+    {
+        if (!_shapeLoop.Running && MediaBigView.IsVisible) ObserveShapeFrame(elapsed);
+    }
+
+    void ObserveShapeFrame(double elapsed)
+    {
+        bool playerUnderTest = _adaptivePlayerEffects && MediaBigView.IsVisible;
+        if (elapsed < (playerUnderTest ? 0.036 : 0.045))
+        {
+            _lateShapeFrames = 0;
+            return;
+        }
+        if (++_lateShapeFrames < 2 && elapsed < (playerUnderTest ? 0.055 : 0.120) && !_simplifiedAnimationEffects) return;
+        _restoreAnimationEffects.Start(TimeSpan.FromMilliseconds(1400));
+        if (_simplifiedAnimationEffects) return;
+
+        _simplifiedAnimationEffects = true;
+        Shadow.BeginAnimation(OpacityProperty, null);
+        Shadow.Visibility = Visibility.Hidden;
+    }
+
+    void RestoreAnimationEffects()
+    {
+        _lateShapeFrames = 0;
+        _simplifiedAnimationEffects = false;
+        if (_shadowDeferred) return;
+        UpdateShadowGeometry();
+        Shadow.Opacity = ShadowOpacity(_height.Value);
+        Shadow.Visibility = Visibility.Visible;
+    }
 
     void UpdateTargets()
     {
@@ -58,7 +93,8 @@ public partial class MainWindow
         if (dragging) TuneDragSprings(true);
         UpdateBubbleTargets(compact);
         _offsetY.Target = (HiddenByFullscreen || _sentAway) && !_ringing ? -(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale) : 0;
-        _scale.Target = dragging ? 1 : _pressed ? (compact ? PressedScale : PressedOpenScale) : _hovered && compact ? HoverScale : 1;
+        bool pressShape = _pressed && _pressedCoverView is null;
+        _scale.Target = dragging ? 1 : pressShape ? (compact ? PressedScale : PressedOpenScale) : _hovered && compact ? HoverScale : 1;
         _bubbleScale.Target = _bubblePressed ? PressedScale : _bubbleHovered ? HoverScale : 1;
         _callVoiceScale.Target = _callVoicePressed ? PressedScale : _callVoiceHovered ? HoverScale : 1;
         StartShapeLoop();
@@ -191,22 +227,19 @@ public partial class MainWindow
         double scale = Math.Max(_scale.Value, MinScale), size = Math.Max(_userScale.Value, MinScale);
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
 
-        Pill.Width = w;
-        Pill.Height = h;
-        Pill.CornerRadius = new CornerRadius(r);
-        if (!_shadowDeferred) Shadow.Opacity = ShadowOpacity(h);
+        if (!_shadowDeferred && !_simplifiedAnimationEffects) Shadow.Opacity = ShadowOpacity(h);
         if (pill != _clipRect || r != _clipRadius)
         {
             _clipRect = pill;
             _clipRadius = r;
-            Host.Clip = Shared.Clip = Squircle.Of(pill, r);
-            if (!_shadowDeferred) UpdateShadowGeometry();
+            Pill.Clip = Host.Clip = Shared.Clip = Squircle.Of(pill, r);
+            if (!_shadowDeferred && !_simplifiedAnimationEffects) UpdateShadowGeometry();
         }
 
         FitMediaViews(w, h);
         if (_morphing) FitViews(w, h);
         ApplyShelfScroll();
-        ApplyWeatherScroll();
+        if (WeatherView.IsVisible) ApplyWeatherScroll();
         ApplyWeatherPageTransition();
         ApplyLookScroll();
         ApplyUpdateNotesScroll();
@@ -370,6 +403,7 @@ public partial class MainWindow
         foreach (FrameworkElement view in _views.Values) FitView(view, 1, 0);
         if (!_shadowDeferred) return;
         _shadowDeferred = false;
+        if (_simplifiedAnimationEffects) return;
         Shadow.Opacity = ShadowOpacity(_height.Value);
         UpdateShadowGeometry();
         Shadow.Visibility = Visibility.Visible;

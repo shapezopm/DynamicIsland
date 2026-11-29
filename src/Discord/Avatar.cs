@@ -92,6 +92,8 @@ public sealed class Avatar : FrameworkElement
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
 
+    public bool FullBleed { get; set; }
+
     public string? Source
     {
         get => (string?)GetValue(SourceProperty);
@@ -168,7 +170,7 @@ public sealed class Avatar : FrameworkElement
         if (size <= 0) return;
 
         var centre = new Point(ActualWidth / 2, ActualHeight / 2);
-        double radius = size / 2 - RingRoom;
+        double radius = size / 2 - (FullBleed ? 0 : RingRoom);
         if (Dimmed) dc.PushOpacity(DimmedOpacity);
 
         if (_picture is { } picture)
@@ -209,8 +211,9 @@ public sealed class Avatar : FrameworkElement
     /// <summary>Чёрный кружок с красным перечёркнутым значком: вырезает кромку аватарки, чтобы значок читался.</summary>
     void DrawBadge(DrawingContext dc, Point centre, double radius, double size)
     {
-        double badge = Math.Round(size * BadgeShare / 2) * 2;
-        var middle = new Point(Math.Round(centre.X + radius * BadgeOffset), Math.Round(centre.Y + radius * BadgeOffset));
+        double badge = Math.Round(size * (size <= 32 ? 0.39 : BadgeShare) / 2) * 2;
+        double offset = radius * (size <= 32 ? 0.48 : BadgeOffset);
+        var middle = new Point(Math.Round(centre.X + offset), Math.Round(centre.Y + offset));
         dc.DrawEllipse(Brushes.Black, null, middle, badge / 2 + BadgeCut, badge / 2 + BadgeCut);
 
         double glyph = Math.Round(badge * GlyphShare / 2) * 2;

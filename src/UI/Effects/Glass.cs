@@ -67,7 +67,7 @@ sealed class Glass
             _compositor = new Compositor();
             _target = DesktopComposition.TargetFor(_compositor, _hwnd);
 
-            CompositionBrush backdrop = _compositor.CreateHostBackdropBrush();
+            var backdrop = _compositor.CreateHostBackdropBrush();
             Windows.UI.Composition.ContainerVisual root = _compositor.CreateContainerVisual();
             root.RelativeSizeAdjustment = Vector2.One;
             _pill = new Pane(_compositor, backdrop);

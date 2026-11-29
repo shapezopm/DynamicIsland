@@ -75,6 +75,17 @@ public partial class MainWindow
         TrackDiscordPluginConnection();
     }
 
+    static readonly Geometry DiscordPlugMark = Geometry.Parse("M9,2 V7 M15,2 V7 M6,7 H18 V10 A6,6 0 0 1 12,16 V22 M15,19 L17,21 L22,16");
+    static readonly Geometry DiscordUnplugMark = Geometry.Parse("M4,3 L2,5 M8,2 L4,6 L8,10 L12,6 Z M16,14 L20,18 L16,22 L12,18 Z M20,18 L22,20 M10,12 L14,8 M12,14 L16,10");
+    const string DiscordHandset = "M3 5 H7.5 L9 10 L6.7 11.8 Q8.4 15.3 12.2 17 L14 14.7 L19 16 V20.5 Q19 22 17.5 22 C9.2 22 2 14.8 2 6.5 Q2 5 3 5 Z";
+    static readonly Geometry DiscordJoinMark = Geometry.Parse(DiscordHandset +
+        " M13 7 A4 4 0 0 1 17 11 H15.3 A2.3 2.3 0 0 0 13 8.7 Z M13 3 A8 8 0 0 1 21 11 H19.3 A6.3 6.3 0 0 0 13 4.7 Z");
+    static readonly Geometry DiscordLeaveMark = Geometry.Parse(DiscordHandset +
+        " M14 2 L17.5 5.5 L21 2 L22.5 3.5 L19 7 L22.5 10.5 L21 12 L17.5 8.5 L14 12 L12.5 10.5 L16 7 L12.5 3.5 Z");
+    static readonly Geometry DiscordChatMark = Geometry.Parse("M21,11 A9,8 0 0 1 8,18 L3,21 L4,15 A9,8 0 1 1 21,11 Z M8,11 H8.2 M12,11 H12.2 M16,11 H16.2");
+    static readonly Geometry DiscordMentionMark = Geometry.Parse("M16,8 V13 A2,2 0 0 0 20,13 V11 A9,9 0 1 0 16,20 M16,11 A4,4 0 1 0 8,11 A4,4 0 1 0 16,11");
+    static readonly Geometry DiscordBellMark = Geometry.Parse("M18,8 A6,6 0 0 0 6,8 C6,15 3,15 3,17 H21 C21,15 18,15 18,8 M10,20 A2,2 0 0 0 14,20 M2,7 L4,3 M22,7 L20,3");
+
     void ShowDiscordLinkNotice()
     {
         if (!DiscordActive || _discordDemo) return;
@@ -86,7 +97,8 @@ public partial class MainWindow
         if (linked && _discord.IsBridgeConnected) return;
         Notify(linked ? Glyph.Check : Glyph.Minus, linked ? _green : _dim,
             "Discord", linked ? "Подключён" : "Связь потеряна", key: "discord-link:" + linked,
-            isRelevant: () => DiscordActive && linked == _discord.Linked && (!linked || !_discord.IsBridgeConnected));
+            isRelevant: () => DiscordActive && linked == _discord.Linked && (!linked || !_discord.IsBridgeConnected),
+            mark: linked ? DiscordPlugMark : DiscordUnplugMark);
     }
 
     void SyncDiscordTexts()
@@ -122,6 +134,11 @@ public partial class MainWindow
 
     void OnDiscordVoice()
     {
+        if (_discord.InCall && _activeNotification?.Key == StartupUpdateNotice)
+        {
+            _notificationLeaving = true;
+            EndTransient();
+        }
         if (!_discord.InCall && _panel == Panel.Voice) _panel = Panel.None;
         SyncVoice();
         SyncDiscordTexts();
@@ -157,8 +174,9 @@ public partial class MainWindow
     void OnDiscordMember(VoiceMember member, bool joined)
     {
         if (!Settings.DiscordMoves) return;
-        if (joined) Notify(Glyph.Plus, _green, member.Name, "Зашёл в канал");
-        else Notify(Glyph.Minus, _dim, member.Name, "Вышел из канала");
+        Notify(joined ? Glyph.Plus : Glyph.Minus, joined ? _green : _red, member.Name,
+            joined ? "Зашёл в канал" : "Вышел из канала",
+            mark: joined ? DiscordJoinMark : DiscordLeaveMark, avatar: member.Avatar ?? "");
     }
 
     void PromoteVoiceSpeaker()
@@ -408,6 +426,12 @@ public partial class MainWindow
 
         EnqueueNotification(View.Message, Settings.DiscordMessageSeconds, () =>
         {
+            MessageMark.Data = message.Reason switch
+            {
+                "mention" or "role" => DiscordMentionMark,
+                "everyone" => DiscordBellMark,
+                _ => DiscordChatMark,
+            };
             MessageAvatar.Source = message.Author.Avatar;
             MessageAvatar.Label = message.Author.Name;
             MessageAuthor.Text = message.Author.Name;

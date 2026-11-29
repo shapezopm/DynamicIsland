@@ -10,7 +10,7 @@ public partial class MainWindow
 {
     const double PageSlideDistance = 56;
     const double FadeOutScale = 0.9, FadeInScale = 0.86;
-    const double FadeInGrowMs = 380, RootMenuExtraMs = 50;
+    const double FadeInGrowMs = 380, RootMenuExtraMs = 25;
     static readonly IEasingFunction SlideEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
     static readonly TimeSpan RowStagger = TimeSpan.FromMilliseconds(28);
     static readonly TimeSpan FadeInDelay = TimeSpan.FromMilliseconds(70);
@@ -94,9 +94,9 @@ public partial class MainWindow
             view.BeginAnimation(OpacityProperty, null);
             return;
         }
-        scale.AnimateScale(WeatherAnimation(fromScale, 1, 220));
-        offset.BeginAnimation(TranslateTransform.XProperty, fromX == 0 ? null : WeatherAnimation(fromX, 0, 220));
-        view.BeginAnimation(OpacityProperty, WeatherAnimation(fromOpacity, 1, 190));
+        scale.AnimateScale(WeatherAnimation(fromScale, 1, 190));
+        offset.BeginAnimation(TranslateTransform.XProperty, fromX == 0 ? null : WeatherAnimation(fromX, 0, 190));
+        view.BeginAnimation(OpacityProperty, WeatherAnimation(fromOpacity, 1, 160));
     }
 
     static DoubleAnimation WeatherAnimation(double from, double to, double milliseconds) => new(from, to, Ms(milliseconds))

@@ -27,6 +27,12 @@ static class SourceApp
         " - YouTube", " - YouTube Music", " | Free listening on SoundCloud",
         " | Listen online for free on SoundCloud", " | SoundCloud", " on SoundCloud"
     ];
+    static readonly string[] BrowserTabIndicators =
+    [
+        " – Использование памяти – ", " – Memory usage – ",
+        ": звук воспроизводится", ": звук отключен", ": звук отключён",
+        ": audio playing", ": audio muted", ": playing audio", ": muted",
+    ];
 
     static readonly object ExecutableLock = new();
     static readonly object NavigationLock = new();
@@ -45,7 +51,8 @@ static class SourceApp
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint relation);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("oleacc.dll")]
@@ -91,19 +98,48 @@ static class SourceApp
     {
         if (appId.Length == 0) return;
         Task<Destination> prepared = PreparedDestination(appId, title, artist, out bool reused);
-        Destination destination = await Task.Run(async () =>
+        await Task.Run(async () =>
         {
+            var timing = Stopwatch.StartNew();
             Destination candidate = await prepared.ConfigureAwait(false);
-            if (await ConfirmDestinationAsync(candidate, title, artist).ConfigureAwait(false) || !reused) return candidate;
+            bool confirmed = await ConfirmDestinationAsync(candidate, title, artist).ConfigureAwait(false);
+            if (!confirmed && reused)
+            {
+                // The browser's window or accessibility tree can change after prefetch.
+                lock (NavigationLock)
+                    if (_prepared == prepared) _prepared = null;
+                candidate = await PreparedDestination(appId, title, artist, out _).ConfigureAwait(false);
+                confirmed = await ConfirmDestinationAsync(candidate, title, artist).ConfigureAwait(false);
+            }
+            long lookupMs = timing.ElapsedMilliseconds;
+            bool restoreTab = !confirmed && candidate.Browser && IsIconic(candidate.Window);
+            await ActivateWindowAsync(candidate).ConfigureAwait(false);
+            long activationMs = timing.ElapsedMilliseconds - lookupMs;
+            if (restoreTab) confirmed = await SelectRestoredBrowserTabAsync(candidate, title, artist).ConfigureAwait(false);
+            App.Log($"media navigation: lookup={lookupMs}ms activation={activationMs}ms total={timing.ElapsedMilliseconds}ms tab confirmed={confirmed}");
+        }).ConfigureAwait(false);
+    }
 
-            // The foreground tab, window, or accessibility tree can change after prefetch.
-            lock (NavigationLock)
-                if (_prepared == prepared) _prepared = null;
-            candidate = await PreparedDestination(appId, title, artist, out _).ConfigureAwait(false);
-            await ConfirmDestinationAsync(candidate, title, artist).ConfigureAwait(false);
-            return candidate;
-        });
-        ActivateWindow(destination);
+    static async Task<bool> SelectRestoredBrowserTabAsync(Destination window, string title, string artist)
+    {
+        // Chromium can omit its entire tab strip from UI Automation while minimized.
+        for (int attempt = 0; attempt < 7; attempt++)
+        {
+            if (!IsWindow(window.Window)) return false;
+            if (!IsIconic(window.Window))
+            {
+                if (TabTitleScore(WindowTitle(window.Window), title, artist) > 0) return true;
+                var tabs = ReadBrowserTabs(window.Window, window.AppId);
+                if (tabs.Count > 0)
+                {
+                    var match = FindBrowserTabByTitle(tabs, title, artist);
+                    if (match.Tab is null) match = FindTabByTrack(window.Window, tabs, title, artist);
+                    return await ConfirmDestinationAsync(match, title, artist).ConfigureAwait(false);
+                }
+            }
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        return false;
     }
 
     static Destination FindDestination(string appId, string title, string artist)
@@ -161,7 +197,7 @@ static class SourceApp
         if (destination.Tab is not { } tab) return false;
         try
         {
-            if (!SameName(tab.Current.Name, destination.TabName ?? "")) return false;
+            if (!SameName(BrowserTabTitle(tab.Current.Name), destination.TabName ?? "")) return false;
             SelectionItemPattern? item = null;
             if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selection))
             {
@@ -184,12 +220,16 @@ static class SourceApp
         return false;
     }
 
-    static void ActivateWindow(Destination destination)
+    static async Task ActivateWindowAsync(Destination destination)
     {
         IntPtr window = destination.Window;
         if (window == IntPtr.Zero) { Launch(destination.AppId); return; }
-        if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-        SetForegroundWindow(window);
+        // SW_RESTORE already asks Windows to activate the window. Give that request
+        // time to complete before sending a separate foreground request.
+        if (IsIconic(window) && ShowWindowAsync(window, SW_RESTORE))
+            for (int attempt = 0; attempt < 7 && IsIconic(window); attempt++)
+                await Task.Delay(20).ConfigureAwait(false);
+        if (IsWindow(window) && GetForegroundWindow() != window) SetForegroundWindow(window);
     }
 
     static IntPtr FindWindowByTitle(string title)
@@ -270,7 +310,7 @@ static class SourceApp
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
             foreach (AutomationElement tab in tabs)
             {
-                string name = tab.Current.Name;
+                string name = BrowserTabTitle(tab.Current.Name);
                 if (name.Length == 0 || IsInsideDocument(tab)) continue;
                 result.Add(new Destination(window, tab, appId, Browser: true, TabName: name));
             }
@@ -279,6 +319,18 @@ static class SourceApp
         catch (COMException) { }
         catch (ArgumentException) { }
         return result;
+    }
+
+    internal static string BrowserTabTitle(string name)
+    {
+        name = name.Replace('\u00a0', ' ');
+        foreach (string marker in BrowserTabIndicators)
+        {
+            int start = name.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (start > 0 && (marker.EndsWith(" – ", StringComparison.Ordinal) || start + marker.Length == name.Length))
+                name = name[..start];
+        }
+        return name.TrimEnd();
     }
 
     static bool IsBrowserProcess(uint process)

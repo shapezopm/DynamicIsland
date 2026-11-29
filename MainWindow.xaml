@@ -677,7 +677,9 @@
 
             <local:Goo x:Name="Body" IsHitTestVisible="False"/>
 
-            <Border x:Name="Pill" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Top"/>
+            <Border x:Name="Pill" Background="Transparent">
+                <Border.Clip><RectangleGeometry Rect="0,0,0,0"/></Border.Clip>
+            </Border>
 
             <Grid x:Name="Host">
                 <Grid x:Name="IdleView" Width="118" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
@@ -860,6 +862,12 @@
                 <Grid x:Name="NoticeView" Width="320" Height="64" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <Border x:Name="NoticeBack" Width="40" Height="40" CornerRadius="11" Background="#1FFFFFFF"
                             HorizontalAlignment="Left" Margin="12,0,0,0">
+                        <Grid>
+                            <local:Avatar x:Name="NoticeAvatar" Width="40" Height="40" FullBleed="True" Visibility="Collapsed"/>
+                            <Image x:Name="NoticeLogo" Width="25" Height="25" Visibility="Collapsed"/>
+                            <Path x:Name="NoticeMark" Width="22" Height="22" Stretch="Uniform" StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                         <local:Icon x:Name="NoticeIcon" Width="22" Height="22" RenderTransformOrigin="0.5,0.5">
                             <local:Icon.RenderTransform>
                                 <TransformGroup>
@@ -869,9 +877,14 @@
                                 </TransformGroup>
                             </local:Icon.RenderTransform>
                         </local:Icon>
+                        </Grid>
                     </Border>
                     <StackPanel Margin="64,0,22,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="NoticeTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="NoticeTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <Path x:Name="NoticeTitleMark" Width="12" Height="12" Margin="6,0,0,0"
+                                  Stretch="Uniform" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </StackPanel>
                         <TextBlock x:Name="NoticeText" FontSize="12" Foreground="{StaticResource Dim}" Margin="0,1,0,0"
                                    TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
@@ -1153,8 +1166,15 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="TimerBigView" Width="330" Height="92" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <local:Puddle HorizontalAlignment="Left" VerticalAlignment="Center" Margin="20,0,0,0">
+                <Grid x:Name="TimerBigView" Width="330" Height="126" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
+                    </local:RowList>
+                    <local:Puddle Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="20,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <Button Style="{StaticResource IconButton}" Width="50" Height="50" Click="TimerToggle_Click">
                             <Grid Width="50" Height="50">
@@ -1178,7 +1198,7 @@
                         </Button>
                     </StackPanel>
                     </local:Puddle>
-                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,26,2">
+                    <StackPanel Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,26,2">
                         <TextBlock x:Name="BigTimerLabel" Text="Таймер" FontSize="12"
                                    Opacity="0.8" HorizontalAlignment="Right"/>
                         <local:Digits x:Name="BigTimer" Text="25:00" FontSize="40" FontWeight="SemiBold"
@@ -1188,8 +1208,14 @@
                 </Grid>
 
                 <Grid x:Name="TimerSetView" Width="300" Height="190" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <StackPanel Margin="14,14,14,0">
-                        <TextBlock Style="{StaticResource Caption}" Text="ТАЙМЕР" Margin="8,0,0,0"/>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
+                    </local:RowList>
+                    <StackPanel Grid.Row="1" Margin="14,0,14,0">
                         <local:Puddle Height="56">
                             <Button Style="{StaticResource IconButton}" HorizontalAlignment="Left" Click="TimerLess_Click">
                                 <local:Icon Kind="Minus" Width="16" Height="16"/>
@@ -1201,21 +1227,71 @@
                                 <local:Icon Kind="Plus" Width="16" Height="16"/>
                             </Button>
                         </local:Puddle>
-                        <UniformGrid x:Name="TimerPresetRow" Rows="1" Margin="0,4,0,0">
-                            <Button Style="{StaticResource ChipButton}" Tag="5" Content="5 мин" Click="TimerPreset_Click"/>
-                            <Button Style="{StaticResource ChipButton}" Tag="10" Content="10 мин" Click="TimerPreset_Click"/>
-                            <Button Style="{StaticResource ChipButton}" Tag="15" Content="15 мин" Click="TimerPreset_Click"/>
-                            <Button Style="{StaticResource ChipButton}" Tag="25" Content="25 мин" Click="TimerPreset_Click"/>
-                            <Button Style="{StaticResource ChipButton}" Tag="45" Content="45 мин" Click="TimerPreset_Click"/>
-                        </UniformGrid>
+                        <Grid Height="30" Margin="0,2,0,0">
+                            <local:Segments x:Name="TimerPresetSegments" Radius="9" SelectionRadius="9"
+                                            TrackOpacity="0.075" SelectionOpacity="0.16" SelectionColor="#FFFFB24F"
+                                            IsHitTestVisible="False" Panel.ZIndex="1"/>
+                            <local:RowList x:Name="TimerPresetRow" Orientation="Horizontal" Margin="2,0">
+                                <local:RowList.Resources>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="Transparent"/>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <EventSetter Event="Click" Handler="TimerPreset_Click"/>
+                                    </Style>
+                                </local:RowList.Resources>
+                                <Button Tag="0"/>
+                                <Button Tag="1"/>
+                                <Button Tag="2"/>
+                                <Button Tag="3"/>
+                                <Button Tag="4"/>
+                            </local:RowList>
+                        </Grid>
                         <Button Style="{StaticResource ChipButton}" Height="36" Margin="2,10,2,0" Content="Запустить"
                                 Background="{StaticResource Orange}" Foreground="Black" FontSize="13.5" FontWeight="SemiBold"
-                                Click="TimerStart_Click"/>
+                                MouseEnter="TimerStart_MouseEnter" MouseLeave="TimerStart_MouseLeave"
+                                Click="TimerStart_Click">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Grid Background="Transparent">
+                                        <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                                            <Grid.Resources>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="CornerRadius" Value="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ChipCorners}}"/>
+                                                </Style>
+                                            </Grid.Resources>
+                                            <Border Background="{TemplateBinding Background}"/>
+                                            <Border x:Name="Shine" Background="White" Opacity="0"/>
+                                            <Border x:Name="Press" Background="Black" Opacity="0"/>
+                                        </Grid>
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="Press" Property="Opacity" Value="0.06"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="RecordBigView" Width="340" Height="92" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <local:Puddle HorizontalAlignment="Left" VerticalAlignment="Center" Margin="20,0,0,0">
+                <Grid x:Name="RecordBigView" Width="342" Height="120" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button Style="{StaticResource BackButton}" Content="ЗАПИСЬ OBS" Click="MenuBack_Click"/>
+                    </local:RowList>
+                    <local:Puddle Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="20,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <Button Style="{StaticResource IconButton}" Width="50" Height="50" local:Puddle.Tint="#FF453A" Click="RecordStop_Click">
                             <Grid Width="50" Height="50">
@@ -1237,10 +1313,10 @@
                         </Button>
                     </StackPanel>
                     </local:Puddle>
-                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,26,2">
+                    <StackPanel Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,26,2">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Ellipse x:Name="RecordBigDot" Width="7" Height="7" Fill="{StaticResource Red}"
-                                     VerticalAlignment="Center" Margin="0,1,6,0"/>
+                            <local:Icon x:Name="RecordBigIcon" Kind="Record" Width="13" Height="13" Fill="{StaticResource Red}"
+                                        VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBlock x:Name="RecordBigLabel" Text="OBS · Запись" FontSize="12" Opacity="0.8"/>
                         </StackPanel>
                         <local:Digits x:Name="RecordBigTime" Text="0:00" FontSize="40" FontWeight="SemiBold"
@@ -1251,21 +1327,36 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="RecordSetView" Width="320" Height="92" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <StackPanel x:Name="RecordSetWords" Margin="26,0,26,2" VerticalAlignment="Center" HorizontalAlignment="Left">
-                        <TextBlock x:Name="RecordSetCaption" Text="OBS" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock x:Name="RecordSetTitle" Text="Не пишет" FontSize="21" FontWeight="SemiBold"
-                                   FontFamily="{StaticResource Display}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                    <Button x:Name="RecordStart" Style="{StaticResource ChipButton}" Width="118" Height="40" Margin="0,0,20,0"
-                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                            Background="{StaticResource Red}" Foreground="Black" FontSize="13.5" FontWeight="SemiBold"
-                            Click="RecordStart_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="10" Height="10" Fill="Black" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock Text="Записать" VerticalAlignment="Center"/>
+                <Grid x:Name="RecordSetView" Width="342" Height="96" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button Style="{StaticResource BackButton}" Content="ЗАПИСЬ OBS" Click="MenuBack_Click"/>
+                    </local:RowList>
+                    <Grid x:Name="RecordSetStatus" Grid.Row="1" Margin="22,0,20,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <local:Icon x:Name="RecordSetIcon" Kind="Record" Width="22" Height="22" Fill="{StaticResource Dim}"
+                                    VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="RecordSetCaption" Visibility="Collapsed" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="RecordSetTitle" Text="OBS не запущен" FontSize="21" FontWeight="SemiBold"
+                                       FontFamily="{StaticResource Display}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                    </Button>
+                        <Button x:Name="RecordStart" Grid.Column="2" Style="{StaticResource ChipButton}" Width="118" Height="40"
+                                Margin="8,0,0,0" VerticalAlignment="Center" Background="{StaticResource Red}" Foreground="Black"
+                                FontSize="13.5" FontWeight="SemiBold" Click="RecordStart_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="10" Height="10" Fill="Black" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Записать" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                 </Grid>
 
                 <Grid x:Name="VoiceView" Width="64" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
@@ -1328,6 +1419,12 @@
                 <Grid x:Name="MessageView" Width="340" Height="72" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <local:Avatar x:Name="MessageAvatar" Width="46" Height="46" HorizontalAlignment="Left" VerticalAlignment="Center"
                                   Margin="12,0,0,0"/>
+                    <Border Width="18" Height="18" CornerRadius="9" Background="#FF282930"
+                            HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="43,0,0,10">
+                        <Path x:Name="MessageMark" Width="11" Height="11" Stretch="Uniform" Stroke="White" StrokeThickness="1.3"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
                     <StackPanel Margin="66,0,18,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="MessageAuthor" FontSize="14" FontWeight="SemiBold" MaxWidth="176"
@@ -1621,9 +1718,9 @@
                         </Button>
                         <Button Style="{StaticResource RowButton}" Click="SettingsRow_Click">
                             <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Gear"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Настройки"/>
-                                <local:Icon Style="{StaticResource RowChevron}"/>
+                                <local:Icon Style="{StaticResource RowIcon}" x:Name="SettingsUpdateIcon" Kind="Gear"/>
+                                <TextBlock Style="{StaticResource RowLabel}" x:Name="SettingsUpdateLabel" Text="Настройки"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBlock x:Name="SettingsUpdateText" Text="обновление" Foreground="{StaticResource Orange}" Visibility="Collapsed"/><local:Icon x:Name="SettingsUpdateChevron" Style="{StaticResource RowChevron}" Margin="8,1,0,0"/></StackPanel>
                             </Grid>
                         </Button>
                         <Button Style="{StaticResource RowButton}" Click="LookRow_Click">
@@ -1644,17 +1741,7 @@
 
                 <Grid x:Name="SettingsView" Width="320" Height="452" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <local:RowList Margin="10,8,10,0">
-                        <Button Style="{StaticResource BackButton}" Content="НАСТРОЙКИ" Click="SettingsBack_Click"/>
-                        <Button Style="{StaticResource RowButton}" Click="LyricsRow_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Quote"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Текст песен"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="LyricsState" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
-                                    <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
-                                </StackPanel>
-                            </Grid>
-                        </Button>
+                        <Button Style="{StaticResource BackButton}" Content="НАСТРОЙКИ" Click="MenuBack_Click"/>
                         <Button Style="{StaticResource RowButton}" Click="Rim_Click">
                             <Grid>
                                 <local:Icon Style="{StaticResource RowIcon}" Kind="Rim"/>
@@ -1708,29 +1795,41 @@
                             <Grid>
                                 <local:Icon Style="{StaticResource RowIcon}" Kind="Clock"/>
                                 <TextBlock Style="{StaticResource RowLabel}" Text="Мини-островок"/>
-                                <local:Icon Style="{StaticResource RowChevron}"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock x:Name="MiniSettingsState" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
+                                    <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <Button Style="{StaticResource RowButton}" Click="LyricsRow_Click">
+                            <Grid>
+                                <local:Icon Style="{StaticResource RowIcon}" Kind="Quote"/>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Текст песен"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LyricsState" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
+                                    <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
+                                </StackPanel>
                             </Grid>
                         </Button>
                         <Button Style="{StaticResource RowButton}" Click="UpdateRow_Click">
                             <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Update"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Обновление"/>
+                                <local:Icon Style="{StaticResource RowIcon}" x:Name="UpdateRowIcon" Kind="Update"/>
+                                <TextBlock Style="{StaticResource RowLabel}" x:Name="UpdateRowLabel" Text="Обновление"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <TextBlock x:Name="UpdateText" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
-                                    <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
+                                    <local:Icon x:Name="UpdateRowChevron" Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
                                 </StackPanel>
                             </Grid>
                         </Button>
                     </local:RowList>
                 </Grid>
 
-                <Grid x:Name="MiniSettingsView" Width="340" Height="266" HorizontalAlignment="Center" VerticalAlignment="Top">
+                <Grid x:Name="MiniSettingsView" Width="340" Height="216" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <StackPanel Margin="10,8,10,0">
                         <local:RowList>
                             <Button Style="{StaticResource BackButton}" Content="МИНИ-ОСТРОВОК" Click="MiniSettingsBack_Click"/>
                         </local:RowList>
-                        <TextBlock Text="ВРЕМЯ" Style="{StaticResource Caption}" Margin="12,8,0,8"/>
-                        <Border Background="#12FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" CornerRadius="18" Margin="12,0" Padding="4">
+                        <Border Background="#12FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" CornerRadius="18" Margin="12,8,12,8" Padding="4">
                             <UniformGrid Rows="1" Columns="3">
                                 <ToggleButton x:Name="MiniHours" Style="{StaticResource MiniTimePart}" Tag="Hours" Click="MiniClockPart_Click" AutomationProperties.Name="Показывать часы">
                                     <StackPanel>
@@ -1752,7 +1851,6 @@
                                 </ToggleButton>
                             </UniformGrid>
                         </Border>
-                        <TextBlock Text="Выберите, что показывать в мини-островке" FontSize="11" Foreground="{StaticResource Dim}" Margin="14,9,12,12"/>
                         <local:RowList>
                             <Button Style="{StaticResource RowButton}" Click="MiniWeather_Click">
                                 <Grid>
@@ -1957,7 +2055,7 @@
                                 <local:RowList.RenderTransform>
                                     <TranslateTransform x:Name="LookMove"/>
                                 </local:RowList.RenderTransform>
-                                <Button Style="{StaticResource BackButton}" Content="ОФОРМЛЕНИЕ" Click="SettingsBack_Click"/>
+                                <Button Style="{StaticResource BackButton}" Content="ОФОРМЛЕНИЕ" Click="MenuBack_Click"/>
                                 <Button x:Name="SizeRow" Style="{StaticResource RowButton}">
                                     <Grid>
                                         <local:Icon Style="{StaticResource RowIcon}" Kind="Size"/>
@@ -1985,13 +2083,27 @@
                                         <local:Toggle x:Name="GlassSwitch" Style="{StaticResource RowSwitch}"/>
                                     </Grid>
                                 </Button>
-                                <Button Style="{StaticResource RowButton}" Click="Dots_Click">
+                                <Button Style="{StaticResource RowButton}" Click="EqualizerRow_Click">
                                     <Grid>
                                         <local:Icon Style="{StaticResource RowIcon}" Kind="Bars"/>
                                         <TextBlock Style="{StaticResource RowLabel}" Text="Эквалайзер"/>
-                                        <local:Segments x:Name="DotsSegments" Style="{StaticResource RowSegments}" Labels="Полоски|Матрица"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <TextBlock x:Name="EqualizerText" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
+                                            <local:Icon x:Name="EqualizerChevron" Style="{StaticResource RowChevron}" Margin="8,1,0,0"
+                                                        RenderTransformOrigin="0.5,0.5">
+                                                <local:Icon.RenderTransform>
+                                                    <RotateTransform/>
+                                                </local:Icon.RenderTransform>
+                                            </local:Icon>
+                                        </StackPanel>
                                     </Grid>
                                 </Button>
+                                <Border x:Name="EqualizerTiles" Height="0" Visibility="Collapsed" ClipToBounds="True">
+                                    <UniformGrid x:Name="EqualizerStrip" Rows="1" Height="64" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
+                                        <RadioButton Style="{StaticResource Tile}" Tag="Полоски" AutomationProperties.Name="Полоски" Click="EqualizerTile_Click"><Border Background="#E609090B" CornerRadius="8"><local:Equalizer Preview="True" Bars="8" Few="8" Dots="False" Fill="#FFB24F" Width="56" Height="25" IsHitTestVisible="False"/></Border></RadioButton>
+                                        <RadioButton Style="{StaticResource Tile}" Tag="Матрица" AutomationProperties.Name="Матрица" Click="EqualizerTile_Click"><Border Background="#E609090B" CornerRadius="8"><local:Equalizer Preview="True" Bars="8" Few="8" Dots="True" Fill="#FFB24F" Width="56" Height="25" IsHitTestVisible="False"/></Border></RadioButton>
+                                    </UniformGrid>
+                                </Border>
 <Button Style="{StaticResource RowButton}" Click="SeekStyleRow_Click">
 <Grid>
 <local:Icon Style="{StaticResource RowIcon}" Kind="Segments"/>
@@ -2228,10 +2340,20 @@
                     </Border>
                 </Grid>
 
-                <Grid x:Name="ShelfView" Width="380" Height="136" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <Grid Height="22" Margin="22,12,16,0" VerticalAlignment="Top">
-                        <TextBlock Style="{StaticResource Caption}" Text="ПОЛКА" VerticalAlignment="Center"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Grid x:Name="ShelfView" Width="380" Height="144" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="44"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="10,8,16,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <local:RowList Margin="0,0,6,0">
+                            <Button Style="{StaticResource BackButton}" Content="ПОЛКА" Click="MenuBack_Click"/>
+                        </local:RowList>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource ChipButton}" Width="22" Height="22" Margin="0,0,6,0" Click="ShelfAdd_Click">
                                 <local:Icon Kind="Plus" Width="12" Height="12" Fill="{StaticResource Dim}"/>
                             </Button>
@@ -2241,10 +2363,10 @@
                             </Button>
                         </StackPanel>
                     </Grid>
-                    <Rectangle x:Name="ShelfZone" Margin="14,40,14,12" RadiusX="16" RadiusY="16"
+                    <Rectangle x:Name="ShelfZone" Grid.Row="1" Margin="14,0,14,12" RadiusX="16" RadiusY="16"
                                Stroke="White" StrokeThickness="1.5" StrokeDashArray="3 2.5" Fill="#0AFFFFFF" Opacity="0"
                                IsHitTestVisible="False"/>
-                    <Button x:Name="ShelfHint" Style="{StaticResource PlainButton}" Margin="14,40,14,12" Click="ShelfAdd_Click"
+                    <Button x:Name="ShelfHint" Grid.Row="1" Style="{StaticResource PlainButton}" Margin="14,0,14,12" Click="ShelfAdd_Click"
                             MouseEnter="ShelfHint_MouseHover" MouseLeave="ShelfHint_MouseHover">
                         <StackPanel>
                             <local:Icon Kind="Tray" Width="22" Height="22" Fill="{StaticResource Dim}"/>
@@ -2254,7 +2376,7 @@
                                        Margin="0,1,0,0" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Border x:Name="ShelfStrip" Margin="18,36,18,10" ClipToBounds="True">
+                    <Border x:Name="ShelfStrip" Grid.Row="1" Margin="18,0,18,10" ClipToBounds="True">
                         <Border.OpacityMask>
                             <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="344,0">
                                 <GradientStop x:Name="ShelfEdgeLeft" Color="Black" Offset="0"/>
@@ -2458,7 +2580,7 @@
                 <Grid x:Name="QrView" Width="320" Height="104" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <StackPanel Margin="10,8,10,0" VerticalAlignment="Top">
                         <local:RowList>
-                            <Button Style="{StaticResource BackButton}" Content="QR-КОД С ЭКРАНА" Click="SettingsBack_Click"/>
+                            <Button Style="{StaticResource BackButton}" Content="QR-КОД С ЭКРАНА" Click="MenuBack_Click"/>
                         </local:RowList>
                         <UniformGrid Rows="1" Margin="2,4,2,0">
                             <Button Style="{StaticResource ChipButton}" Height="40" FontSize="13.5" FontWeight="SemiBold"
@@ -2471,7 +2593,7 @@
             </Grid>
 
             <Canvas x:Name="Shared" Visibility="Collapsed" Opacity="0">
-                <Grid x:Name="ArtSpot" Width="64" Height="64" MouseLeftButtonUp="Art_MouseLeftButtonUp">
+                <Grid x:Name="ArtSpot" Width="64" Height="64" Background="Transparent" MouseLeftButtonUp="Art_MouseLeftButtonUp">
                     <Grid.RenderTransform>
                         <TransformGroup>
                             <ScaleTransform x:Name="ArtSize"/>
@@ -2482,6 +2604,7 @@
                         <local:Icon Kind="Note" Width="30" Height="30" Fill="{StaticResource Dim}"/>
                     </Border>
                     <local:Cover x:Name="Art" Radius="16"/>
+                    <Border x:Name="ArtPress" Background="#29000000" Opacity="0" IsHitTestVisible="False"/>
                 </Grid>
                 <local:Equalizer x:Name="Eq" Bars="8" Few="5" Width="21" Height="16" IsHitTestVisible="False">
                     <local:Equalizer.RenderTransform>

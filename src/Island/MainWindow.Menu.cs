@@ -31,7 +31,8 @@ public partial class MainWindow
     void UpdateRow_Click(object sender, RoutedEventArgs e)
     {
         RefreshUpdatePage();
-        ShowPanelAndCheckUpdate(Panel.Update);
+        ShowPanel(Panel.Update);
+        _ = _updater.CheckAsync(force: true);
     }
 
     void UpdateBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Settings);
@@ -43,7 +44,7 @@ public partial class MainWindow
         ShowPanel(Panel.Look);
     }
 
-    void SettingsBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Menu);
+    void MenuBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Menu);
 
     void Exit_Click(object sender, RoutedEventArgs e) => Exit();
 
@@ -159,7 +160,6 @@ public partial class MainWindow
         WeatherSwitch.Set(Settings.Weather, animate);
         ShelfSwitch.Set(Settings.ShelfEnabled, animate);
         ShelfMenuRow.Visibility = Settings.ShelfEnabled ? Visibility.Visible : Visibility.Collapsed;
-        MenuRows.InvalidateMeasure();
         MenuRows.Measure(new Size(MenuView.Width, double.PositiveInfinity));
         MenuView.Height = Math.Ceiling(MenuRows.DesiredSize.Height);
         FullscreenSwitch.Set(Settings.HideFullscreen, animate);
@@ -181,9 +181,14 @@ public partial class MainWindow
     void RefreshUpdatePage()
     {
         Updater.Stage stage = _updater.State;
-        bool loading = stage == Updater.Stage.Loading, found = loading || stage == Updater.Stage.Available;
+        bool loading = stage == Updater.Stage.Loading;
+        bool found = loading || stage == Updater.Stage.Available
+            || stage == Updater.Stage.Checking && _updater.LatestVersion > Updater.CurrentVersion;
         Version version = found ? _updater.LatestVersion! : Updater.CurrentVersion;
 
+        SettingsUpdateText.SetVisible(found);
+        SettingsUpdateLabel.Foreground = UpdateRowLabel.Foreground = found ? _orange : Brushes.White;
+        SettingsUpdateIcon.Fill = SettingsUpdateChevron.Fill = UpdateRowIcon.Fill = UpdateRowChevron.Fill = found ? _orange : _dim;
         UpdateText.Foreground = found ? _orange : _dim;
         UpdateText.Text = loading ? _updater.Percent + "%" : "v" + version;
 
@@ -195,10 +200,8 @@ public partial class MainWindow
             Updater.Stage.Failed => "не получилось",
             _ => found ? "вместо " + Updater.CurrentVersion : "",
         };
-        string[] releaseNotes = _updater.LatestVersion == version ? _updater.Notes : [];
-        if (releaseNotes.Length == 0 && version == Updater.CurrentVersion) releaseNotes = Updater.BundledNotes;
-        UpdateNotes.SetVisible(releaseNotes.Length > 0);
-        string notes = string.Join('\n', releaseNotes.Select(note => "·  " + note));
+        string notes = _updater.LatestVersion == version ? _updater.Notes : "";
+        UpdateNotes.SetVisible(notes.Length > 0);
         if (UpdateNotesText.Text != notes) _updateNotesScroll.Snap(0);
         UpdateNotesText.Text = notes;
 
@@ -283,9 +286,9 @@ public partial class MainWindow
         if (Settings.Gap != was) ApplyLook();
     }
 
-    void Dots_Click(object sender, RoutedEventArgs e)
+    void EqualizerTile_Click(object sender, RoutedEventArgs e)
     {
-        Eq.Dots = Settings.Dots = DotsSegments.PickUnderPointer() == 1;
+        Eq.Dots = Settings.Dots = EqualizerStrip.Children.IndexOf((UIElement)sender) == 1;
         RefreshLookPage();
     }
 
@@ -356,6 +359,8 @@ public partial class MainWindow
 
     void CompactTrackAccentRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(CompactTrackAccentTiles);
 
+    void EqualizerRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(EqualizerTiles);
+
     void BackdropRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(BackdropTiles);
 
     void LyricChangeRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(LyricChangeTiles);
@@ -385,6 +390,7 @@ public partial class MainWindow
     {
         _openLookTiles = tiles == _openLookTiles ? null : tiles;
         _appliedLookScroll = double.NaN;
+        SlideLookTiles(EqualizerTiles, EqualizerChevron);
         SlideLookTiles(BackdropTiles, BackdropChevron);
         SlideLookTiles(LyricChangeTiles, LyricChangeChevron);
         SlideLookTiles(HoverTiles, HoverChevron);
@@ -514,7 +520,9 @@ public partial class MainWindow
         GapText.Text = Settings.Gap + " px";
         SizeSlider.Set(Settings.Scale, LookView.IsVisible);
         GapSlider.Set(Settings.Gap, LookView.IsVisible);
-        DotsSegments.Set(Settings.Dots ? 1 : 0, LookView.IsVisible);
+        var equalizerTile = (RadioButton)EqualizerStrip.Children[Settings.Dots ? 1 : 0];
+        equalizerTile.IsChecked = true;
+        EqualizerText.Text = (string)equalizerTile.Tag;
         SeekPreviewKind seekStyle = Settings.SeekWave ? SeekPreviewKind.Wave : Settings.LineBar ? SeekPreviewKind.Lines : SeekPreviewKind.TrackShape;
         foreach (RadioButton tile in SeekStyleStrip.Children)
         {

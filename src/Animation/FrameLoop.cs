@@ -5,16 +5,20 @@ namespace DynamicIsland;
 
 sealed class FrameLoop
 {
-    const double LongestStep = 0.05;
-
     readonly Func<double, bool> _advance;
     readonly double _shortestStep;
+    readonly double _longestStep;
+    readonly Action<double>? _observeFrame;
     long _last;
+    TimeSpan? _renderTime;
 
-    public FrameLoop(Func<double, bool> advance, double shortestStep = 0)
+    public FrameLoop(Func<double, bool> advance, double shortestStep = 0, double longestStep = 0.05,
+        Action<double>? observeFrame = null)
     {
         _advance = advance;
         _shortestStep = shortestStep;
+        _longestStep = longestStep;
+        _observeFrame = observeFrame;
     }
 
     public bool Running { get; private set; }
@@ -24,6 +28,7 @@ sealed class FrameLoop
         if (Running) return;
         Running = true;
         _last = Stopwatch.GetTimestamp();
+        _renderTime = null;
         CompositionTarget.Rendering += OnRendering;
     }
 
@@ -36,19 +41,26 @@ sealed class FrameLoop
 
     void OnRendering(object? sender, EventArgs e)
     {
+        bool subsequent = _renderTime.HasValue;
+        if (e is RenderingEventArgs frame)
+        {
+            if (_renderTime == frame.RenderingTime) return;
+            _renderTime = frame.RenderingTime;
+        }
         long now = Stopwatch.GetTimestamp();
         double elapsed = Stopwatch.GetElapsedTime(_last, now).TotalSeconds;
         if (elapsed <= 0 || elapsed < _shortestStep) return;
 
         _last = now;
-        if (!AdvanceSafely(Math.Min(elapsed, LongestStep))) Stop();
+        if (!AdvanceSafely(elapsed, subsequent)) Stop();
     }
 
-    bool AdvanceSafely(double dt)
+    bool AdvanceSafely(double elapsed, bool subsequent)
     {
         try
         {
-            return _advance(dt);
+            if (subsequent) _observeFrame?.Invoke(elapsed);
+            return _advance(Math.Min(elapsed, _longestStep));
         }
         catch (Exception ex)
         {

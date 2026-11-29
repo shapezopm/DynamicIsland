@@ -34,6 +34,13 @@ public partial class MainWindow
 
         if (_activeNotification?.Key == key && view != View.Toast) return;
         _notifications.RemoveAll(other => other.Key == key || other.ExpiresAt <= _clock.Elapsed);
+        if (view == View.Toast && _activeNotification?.Key == key && _view == View.Toast && !_notificationLeaving)
+        {
+            _activeNotification = item;
+            item.Present();
+            if (_notifications.Count == 0) _transientTimeout.Start(TimeSpan.FromSeconds(seconds));
+            return;
+        }
         if (_notifications.Count == NotificationQueueLimit)
         {
             int replace = _notifications.FindIndex(other => other.View != View.Message);

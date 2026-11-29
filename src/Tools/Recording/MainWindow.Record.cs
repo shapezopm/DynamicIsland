@@ -22,7 +22,7 @@ public partial class MainWindow
 
     void ApplyRecordTint()
     {
-        RecordDot.Fill = BubbleRecordDot.Fill = RecordBigDot.Fill = _recordTint;
+        RecordDot.Fill = BubbleRecordDot.Fill = RecordBigIcon.Fill = _recordTint;
         RecordText.Foreground = BubbleRecordText.Foreground = MenuRecord.Foreground = _recordTint;
         RecordPauseDisc.Fill = _recordPauseDisc;
         foreach (FrameworkElement icon in new FrameworkElement[] { RecordPauseIcon, RecordResumeIcon })
@@ -68,28 +68,17 @@ public partial class MainWindow
             ObsService.Link.Ready => (_obs.Scene.Length > 0 ? $"OBS · Сцена «{_obs.Scene}»" : "OBS", _obs.Busy ? "Запускается…" : "Не пишет"),
             ObsService.Link.Disabled => ("Инструменты → Настройки сервера WebSocket", "Включите сервер в OBS"),
             ObsService.Link.Refused => ("Пароль сервера WebSocket не подошёл", "OBS не пустил"),
-            _ => ("Остров подключится сам", "OBS не запущен"),
+            _ => ("", "OBS не запущен"),
         };
         RecordSetCaption.Text = caption;
+        RecordSetCaption.SetVisible(caption.Length > 0);
+        RecordSetStatus.Margin = new Thickness(22, 0, 20, caption.Length == 0 ? 14 : 0);
         RecordSetTitle.Text = title;
-        RecordStart.SetVisible(_obs.IsReady);
+        bool ready = _obs.IsReady;
+        RecordSetIcon.Fill = ready ? _red : _dim;
+        RecordStart.SetVisible(ready);
         RecordStart.IsEnabled = !_obs.Busy;
         RecordStart.Opacity = _obs.Busy ? PausedOpacity : 1;
-        RecordSetWords.HorizontalAlignment = _obs.IsReady ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-        RecordSetCaption.TextAlignment = RecordSetTitle.TextAlignment = _obs.IsReady ? TextAlignment.Left : TextAlignment.Center;
-        FitRecordSetPage();
-    }
-
-    void FitRecordSetPage()
-    {
-        double widest = PillShapes[View.RecordSet].Width;
-        RecordSetWords.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double hugging = Math.Ceiling(RecordSetWords.DesiredSize.Width / 2) * 2;
-        double width = _obs.IsReady ? widest : Math.Min(hugging, widest);
-        if (width == RecordSetView.Width) return;
-
-        RecordSetView.Width = width;
-        if (_view == View.RecordSet) _morphing = true;
     }
 
     string DescribeRecording()
@@ -123,8 +112,8 @@ public partial class MainWindow
         var beat = new DoubleAnimationUsingKeyFrames { Duration = RecordBeat };
         beat.KeyFrames.Add(new EasingDoubleKeyFrame(RecordBeatLow, KeyTime.FromPercent(0.45), new SineEase { EasingMode = EasingMode.EaseInOut }));
         beat.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(1), new SineEase { EasingMode = EasingMode.EaseInOut }));
-        foreach (UIElement dot in new UIElement[] { RecordDot, BubbleRecordDot, RecordBigDot })
-            if (dot.IsVisible) dot.BeginAnimation(OpacityProperty, beat);
+        foreach (UIElement indicator in new UIElement[] { RecordDot, BubbleRecordDot, RecordBigIcon })
+            if (indicator.IsVisible) indicator.BeginAnimation(OpacityProperty, beat);
     }
 
     void OnRecordingSaved(string path, TimeSpan length)

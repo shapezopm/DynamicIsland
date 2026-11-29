@@ -173,9 +173,31 @@ sealed class MediaService
 
     public void TogglePlay() => _ = SendCommandAsync(session => session.TryTogglePlayPauseAsync());
 
-    public void Next() => _ = SendCommandAsync(session => session.TrySkipNextAsync());
+    public void Next() => _ = SkipAsync(forward: true);
 
-    public void Previous() => _ = SendCommandAsync(session => session.TrySkipPreviousAsync());
+    public void Previous() => _ = SkipAsync(forward: false);
+
+    int _skipVersion;
+    static readonly int[] SkipReadDelays = [0, 85, 150, 250, 400, 550];
+
+    async Task SkipAsync(bool forward)
+    {
+        if (_session is not { } session) return;
+        int request = ++_skipVersion;
+        long track = _trackGeneration;
+        try
+        {
+            if (!await (forward ? session.TrySkipNextAsync() : session.TrySkipPreviousAsync())) return;
+            foreach (int delay in SkipReadDelays)
+            {
+                if (delay > 0) await Task.Delay(delay, _watchCts.Token);
+                if (request != _skipVersion || track != _trackGeneration || !SameSession(session, _session)) return;
+                if (delay == 0 || _activeRefreshes == 0) await RefreshAsync(refreshCover: false);
+            }
+        }
+        catch (OperationCanceledException) when (_watchCts.IsCancellationRequested) { }
+        catch (Exception failure) { App.Log(failure); }
+    }
 
     public async Task Seek(double fraction)
     {
@@ -490,6 +512,16 @@ sealed class MediaService
             // Фоновый опрос метаданных (refreshCover: false) не должен пересоздавать картинку: это даёт анимацию «уезжает и возвращается».
             (ImageSource? art, Color[] palette, byte[]? hash) = (null, CoverPalette.Plain, null);
             bool coverWanted = refreshCover || !sameTrack || Art is null;
+            if (!sameTrack)
+            {
+                UpdateTrackMetadata(title, artist, album);
+                Art = null;
+                Palette = CoverPalette.Plain;
+                ReadPlayback();
+                ReadTimeline();
+                Changed?.Invoke();
+                if (version != _refreshVersion) return;
+            }
             if (properties.Thumbnail != null && coverWanted)
             {
                 (art, palette, hash) = await LoadCoverAsync(properties.Thumbnail, coverKey);
@@ -497,10 +529,7 @@ sealed class MediaService
             }
             if (art is null && coverWanted) _coverAttempts++;
 
-            _title = title;
-            _artist = artist;
-            _album = album;
-            if (art != null || !sameTrack)
+            if (art != null)
             {
                 Art = art;
                 Palette = palette;

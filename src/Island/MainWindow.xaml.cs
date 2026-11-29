@@ -20,6 +20,8 @@ public partial class MainWindow : Window
 
     readonly record struct PillShape(double Width, double Height, double Radius);
 
+    const double DiscordAndObsWidth = 342;
+
     static readonly Dictionary<View, PillShape> PillShapes = new()
     {
         [View.Idle] = new(118, 34, 17),
@@ -36,15 +38,15 @@ public partial class MainWindow : Window
         [View.Notice] = new(320, 64, 29),
         [View.MediaBig] = new(380, PlayerHeight, 40),
         [View.IdleBig] = new(320, 124, 38),
-        [View.TimerBig] = new(330, 92, 40),
+        [View.TimerBig] = new(330, 126, 34),
         [View.TimerSet] = new(300, 190, 38),
-        [View.RecordBig] = new(340, 92, 40),
-        [View.RecordSet] = new(320, 92, 40),
+        [View.RecordBig] = new(DiscordAndObsWidth, 120, 34),
+        [View.RecordSet] = new(DiscordAndObsWidth, 96, 30),
         [View.Menu] = new(300, 368, 34),
         [View.Settings] = new(320, 452, 34),
-        [View.MiniSettings] = new(340, 266, 34),
+        [View.MiniSettings] = new(340, 216, 34),
         [View.Look] = new(352, LookHeight, 34),
-        [View.Shelf] = new(380, 136, 34),
+        [View.Shelf] = new(380, 144, 34),
         [View.Weather] = new(522, 190, 30),
         [View.Qr] = new(320, 104, 34),
         [View.Update] = new(320, 150, 34),
@@ -56,7 +58,7 @@ public partial class MainWindow : Window
         [View.Voice] = new(64, 34, 17),
         [View.VoiceBig] = new(360, 170, 38),
         [View.Message] = new(340, 72, 31),
-        [View.Discord] = new(342, 250, 34),
+        [View.Discord] = new(DiscordAndObsWidth, 250, 34),
         [View.DiscordVoice] = new(340, 296, 34),
         [View.DiscordMessages] = new(340, 298, 34),
         [View.DiscordPlugin] = new(342, 218, 34),
@@ -187,9 +189,10 @@ public partial class MainWindow : Window
         _forcedTimerSeconds = double.TryParse(Argument("--timer"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ? seconds : 0;
         _forcedHeadsetCharge = int.TryParse(Argument("--headset"), out int charge) ? Math.Clamp(charge, 0, 100) : Headset.Unknown;
 
-        _shapeLoop = new FrameLoop(AdvanceShape);
+        _shapeLoop = new FrameLoop(AdvanceShape, longestStep: 0.24, observeFrame: ObserveShapeFrame);
+        _restoreAnimationEffects = new DelayedAction(RestoreAnimationEffects);
         _glass = new Glass(this);
-        _eqLoop = new FrameLoop(AdvanceEq, EqFrameSeconds);
+        _eqLoop = new FrameLoop(AdvanceEq, EqFrameSeconds, observeFrame: _adaptivePlayerEffects ? ObservePlayerFrame : null);
         _seekLoop = new FrameLoop(AdvanceSeek);
         _partLoop = new FrameLoop(AdvanceLyricParting);
         _transientTimeout = new DelayedAction(EndTransient);
@@ -339,7 +342,7 @@ public partial class MainWindow : Window
         PlayIntro();
         _ticker.Start();
         if (_forcedTimerSeconds > 0) StartTimer(TimeSpan.FromSeconds(_forcedTimerSeconds));
-        _ = _updater.CheckAsync();
+        _ = CheckStartupUpdateAsync();
         if (_forcedHeadsetCharge >= 0)
             ShowHeadset("AirPods Pro", Enum.TryParse(Argument("--gadget"), true, out Gadget.Model model) ? model : Gadget.Model.Earbuds,
                 _forcedHeadsetCharge, _forcedHeadsetCharge <= HeadsetLowPercent);
@@ -376,6 +379,7 @@ public partial class MainWindow : Window
         _spacePlaybackHook?.Dispose();
         _alarm.Stop();
         _pointerLyric?.ShowLine("", 0, 0);
+        _restoreAnimationEffects.Cancel();
         _glass.Hide();
         var fade = new DoubleAnimation(0, Ms(220));
         fade.Completed += (_, _) => Application.Current.Shutdown();
@@ -537,10 +541,10 @@ public partial class MainWindow : Window
         _height.Tune(growing ? 220 : 400, growing ? 22 : 33);
         if (weatherTransition)
         {
-            _width.Tune(300, 30);
-            _height.Tune(260, 30);
+            _width.Tune(340, 31);
+            _height.Tune(300, 31);
         }
-        if ((IsMenuOrLyricsView(previous) || IsMenuOrLyricsView(target))
+        if ((ShadowOpacity(_height.Value) > 0 || ShadowOpacity(to.Height) > 0)
             && (_width.Value != to.Width || _height.Value != to.Height || _radius.Value != to.Radius))
             DeferShadowDuringTransition();
         foreach (Spring spring in _spotSprings) spring.Tune(_height.Stiffness, _height.Damping);
@@ -564,7 +568,7 @@ public partial class MainWindow : Window
                 _spotSprings[i].Target = places[i];
             }
         }
-        ArtSpot.Cursor = to == View.MediaBig ? Cursors.Hand : null;
+        ArtSpot.Cursor = to is View.MediaBig or View.Toast ? Cursors.Hand : null;
         if (has == had) return;
 
         ScaleTransform scale = FadeScaleOf(Shared);
@@ -576,9 +580,6 @@ public partial class MainWindow : Window
 
     static int MenuDirection(View from, View to) =>
         IsPageOf(from, to) ? 1 : IsPageOf(to, from) ? -1 : 0;
-
-    static bool IsMenuOrLyricsView(View view) => view is View.Menu or View.Sources or View.Lyrics or View.LyricsSources or View.LyricsManual
-        || MenuPages.Contains(view) || SettingsPages.Contains(view);
 
     static bool IsPageOf(View parent, View page) =>
         parent == View.Discord && page is (View.DiscordVoice or View.DiscordMessages or View.DiscordPlugin) ||
@@ -592,7 +593,6 @@ public partial class MainWindow : Window
         View.Idle => PillShapes[view] with { Width = IdleView.Width },
         View.Media => PillShapes[view] with { Width = MediaPillWidth },
         View.MediaBig when _playerHasLyricRoom => PillShapes[view] with { Height = PlayerHeight + PlayerLyricsHeight },
-        View.RecordSet => PillShapes[view] with { Width = RecordSetView.Width },
         View.Update => PillShapes[view] with { Height = UpdatePage.Height },
         View.DiscordMessages => PillShapes[view] with { Height = DiscordMessagesPage.Height },
         View.DiscordPlugin => PillShapes[view] with { Height = DiscordPluginPage.Height },

@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using static DynamicIsland.Motion;
 
 namespace DynamicIsland;
@@ -14,6 +15,7 @@ public partial class MainWindow
     const double SkipMemorySeconds = 3;
     const double SourceSwitchCooldown = 0.25;
     const double EqFrameSeconds = 0.012;
+    const double ReducedBackdropFrameSeconds = 1.0 / 30;
     const double ToastSeconds = 3.2;
     const double PeakFallback = 0.4;
     const double IconBlur = 6;
@@ -30,9 +32,11 @@ public partial class MainWindow
     readonly Spring _coverSnapX = new(0, 200, 28), _coverSnapY = new(0, 200, 28);
     readonly Spring[] _spotSprings;
     readonly FrameLoop _eqLoop;
+    readonly bool _adaptivePlayerEffects = Environment.GetCommandLineArgs().Contains("--adaptive-player-effects");
+    double _backdropElapsed;
     ImageSource? _cover;
     Color? _rimColor;
-    string _lastTitle = "";
+    (string Title, string Artist, string Album, string Source) _lastTrack;
     DateTime _lastPlayedAt = DateTime.MinValue;
     bool _shownPlaying;
     int _skipDirection = 1;
@@ -53,8 +57,9 @@ public partial class MainWindow
         }
         if (_view == View.MediaBig) RefreshSoundCloudHeart();
         string title = _media.HasTrack ? _media.Name : "";
-        bool newTrack = title.Length > 0 && title != _lastTitle;
-        _lastTitle = title;
+        var identity = (title, _media.Artist, _media.Album, _media.Source);
+        bool newTrack = title.Length > 0 && identity != _lastTrack;
+        _lastTrack = identity;
 
         bool asked = _clock.Elapsed.TotalSeconds - _sourceSwitchedAt < SkipMemorySeconds;
         string source = _media.Source;
@@ -71,9 +76,6 @@ public partial class MainWindow
         TitleBig.Text = title;
         ArtistBig.Text = artistLabel;
 
-        if (_activeNotification is not { View: View.Toast, IsRelevant: { } relevant } || relevant())
-            SyncMediaCover();
-
         if (_media.IsPlaying != _shownPlaying)
         {
             _shownPlaying = _media.IsPlaying;
@@ -81,13 +83,16 @@ public partial class MainWindow
         }
         if (_media.IsPlaying || turned) _lastPlayedAt = DateTime.UtcNow;
 
-        if (_media.HasTrack && !CallMediaEnabled && (turned || (newTrack && _media.IsPlaying)))
+        bool skipped = newTrack && _clock.Elapsed.TotalSeconds - _skipAt < SkipMemorySeconds;
+        if (_media.HasTrack && !CallMediaEnabled && (turned || newTrack && (_media.IsPlaying || skipped)))
             EnqueueNotification(View.Toast, ToastSeconds, () =>
             {
                 ToastTitle.Text = title;
                 ToastArtist.Text = artistLabel;
             }, "media-toast", () => !CallMediaEnabled && _media.HasTrack
-                && (turned || _media.IsPlaying) && _media.Name == title && _media.Artist == trackArtist && _media.Source == source);
+                && (turned || skipped || _media.IsPlaying) && _media.Name == title && _media.Artist == trackArtist && _media.Source == source);
+        if (_activeNotification is not { View: View.Toast, IsRelevant: { } relevant } || relevant())
+            SyncMediaCover();
         TrackLyrics();
         UpdateView();
         UpdateLyric();
@@ -98,7 +103,7 @@ public partial class MainWindow
         if (ReferenceEquals(_cover, _media.Art)) return;
         _cover = _media.Art;
         int heading = _clock.Elapsed.TotalSeconds - _skipAt < SkipMemorySeconds ? _skipDirection : 1;
-        Art.Show(_cover, heading);
+        Art.Show(_cover, heading, immediate: _cover is null);
         SyncAccent();
     }
 
@@ -208,9 +213,21 @@ public partial class MainWindow
         double level = bands == null ? peak < 0 ? PeakFallback : peak : 0;
 
         bool moving = Eq.Tick(bands, level, playing, now, dt);
+        if (!MediaBigView.IsVisible)
+        {
+            _backdropElapsed = 0;
+            return IsEqVisible && (playing || moving);
+        }
+
+        _backdropElapsed += dt;
+        if (_adaptivePlayerEffects && _simplifiedAnimationEffects && _backdropElapsed < ReducedBackdropFrameSeconds)
+            return IsEqVisible;
+
+        double backdropDt = _backdropElapsed;
+        _backdropElapsed = 0;
         Backdrop backdrop = Settings.Backdrop;
-        if (backdrop != Backdrop.Glow) _backdropLevels.Follow(bands, Eq, playing, dt);
-        moving |= backdrop == Backdrop.Glow ? Glow.Tick(Eq, now, dt) : AdvanceBackdrop(backdrop, playing, now, dt);
+        if (backdrop != Backdrop.Glow) _backdropLevels.Follow(bands, Eq, playing, backdropDt);
+        moving |= backdrop == Backdrop.Glow ? Glow.Tick(Eq, now, backdropDt) : AdvanceBackdrop(backdrop, playing, now, backdropDt);
         return IsEqVisible && (playing || moving);
     }
 
@@ -282,12 +299,33 @@ public partial class MainWindow
         _media.Next();
     }
 
-    async void Art_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    void Art_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_pressed && _view == View.MediaBig)
+        if (!_pressed || _view != View.MediaBig) return;
+        _pressed = false;
+        e.Handled = true;
+        if (EndCoverPress() != View.MediaBig) UpdateTargets();
+        _ = OpenMediaSourceAsync();
+    }
+
+    View? EndCoverPress()
+    {
+        View? pressed = _pressedCoverView;
+        if (pressed is null) return null;
+        _pressedCoverView = null;
+        ArtPress.Opacity = 0;
+        return pressed;
+    }
+
+    async Task OpenMediaSourceAsync()
+    {
+        string source = _media.Source, title = _media.Title, artist = _media.Artist;
+        try
         {
-            try { await SourceApp.BringToFrontAsync(_media.Source, _media.Title, _media.Artist); }
-            catch (Exception failure) { App.Log(failure); }
+            // Let WPF render the end of the press before handing focus to another window.
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
+            await SourceApp.BringToFrontAsync(source, title, artist);
         }
+        catch (Exception failure) { App.Log(failure); }
     }
 }

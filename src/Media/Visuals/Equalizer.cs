@@ -32,7 +32,45 @@ public sealed class Equalizer : FrameworkElement
     int[] _bandOfBar, _barOfBand;
     BandMeter _closed, _opened;
 
-    public Equalizer() => Rebuild();
+    FrameLoop? _previewLoop;
+    double _previewTime;
+
+    public Equalizer()
+    {
+        Rebuild();
+        IsVisibleChanged += (_, _) => UpdatePreview();
+    }
+
+    public bool Preview
+    {
+        get => _previewLoop != null;
+        set
+        {
+            if (value == Preview) return;
+            _previewLoop?.Stop();
+            _previewLoop = value ? new FrameLoop(AdvancePreview, shortestStep: 1.0 / 30) : null;
+            UpdatePreview();
+        }
+    }
+
+    void UpdatePreview()
+    {
+        if (_previewLoop is null) return;
+        if (IsVisible && SystemParameters.ClientAreaAnimation) _previewLoop.Start();
+        else
+        {
+            _previewLoop.Stop();
+            if (IsVisible) Tick(null, 0.32, true, 0, 0.15);
+        }
+    }
+
+    bool AdvancePreview(double dt)
+    {
+        _previewTime += dt;
+        double beat = Math.Pow(0.5 + 0.5 * Math.Cos(_previewTime * 2 * Math.PI * 1.8), 4);
+        Tick(null, 0.1 + 0.42 * beat, true, _previewTime, dt);
+        return IsVisible;
+    }
 
     public SolidColorBrush Fill
     {

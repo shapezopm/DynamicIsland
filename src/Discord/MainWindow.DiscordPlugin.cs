@@ -22,7 +22,10 @@ public partial class MainWindow
             _pluginMessage = null;
             if (!_discordDemo && DiscordActive)
                 Notify(Glyph.Check, _green, VencordPluginConnected ? "Vencord" : "BetterDiscord", "Плагин подключён",
-                    key: "discord-plugin", isRelevant: () => DiscordActive && _discord.IsBridgeConnected);
+                    key: "discord-plugin", isRelevant: () => DiscordActive && _discord.IsBridgeConnected,
+                    logo: new System.Windows.Media.Imaging.BitmapImage(
+                        new Uri(VencordPluginConnected ? "pack://application:,,,/Assets/Discord/Vencord.png"
+                            : "pack://application:,,,/Assets/Discord/BetterDiscord.png")));
         }
         _pluginLinked = linked;
         if (_panel == Panel.DiscordPlugin) RefreshDiscordPluginPage();

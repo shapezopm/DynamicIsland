@@ -11,11 +11,12 @@ public sealed class Segments : FrameworkElement
     const double FontSize = 12;
     const double CellPadding = 7, KnobInset = 2;
     const double TrackRadius = 9, KnobRadius = 7;
-    const double TrackOpacity = 0.1, KnobOpacity = 0.2;
     const double RestingText = 0.6;
     const double StretchSpeed = 9, StretchWider = 0.18, StretchFlatter = 0.08;
 
     readonly Spring _at = new(0, 520, 30);
+    readonly Spring _selection = new(1, 520, 36);
+    readonly Shades _accentShades = new();
     readonly FrameLoop _loop;
     string[] _labels = [];
     int _picked;
@@ -24,6 +25,12 @@ public sealed class Segments : FrameworkElement
     {
         _loop = new FrameLoop(Advance);
     }
+
+    public Color? SelectionColor { get; set; }
+    public double Radius { get; set; } = TrackRadius;
+    public double SelectionRadius { get; set; } = KnobRadius;
+    public double TrackOpacity { get; set; } = 0.1;
+    public double SelectionOpacity { get; set; } = 0.2;
 
     public string Labels
     {
@@ -39,14 +46,20 @@ public sealed class Segments : FrameworkElement
     public void Set(int picked, bool animate)
     {
         _picked = picked;
-        if (animate)
+        double position = picked >= 0 ? picked : _at.Target;
+        double opacity = picked >= 0 ? 1 : 0;
+        if (animate && SystemParameters.ClientAreaAnimation)
         {
-            _at.Target = picked;
+            if (_at.Target == position && _selection.Target == opacity) return;
+            _at.Target = position;
+            _selection.Target = opacity;
             _loop.Start();
         }
         else
         {
-            _at.Snap(picked);
+            _loop.Stop();
+            _at.Snap(position);
+            _selection.Snap(opacity);
             InvalidateVisual();
         }
     }
@@ -70,6 +83,7 @@ public sealed class Segments : FrameworkElement
     bool Advance(double dt)
     {
         bool moving = _at.Advance(dt);
+        moving |= _selection.Advance(dt);
         InvalidateVisual();
         return moving;
     }
@@ -83,14 +97,23 @@ public sealed class Segments : FrameworkElement
         double knobWidth = cell * (1 + StretchWider * stretch), knobHeight = (h - KnobInset * 2) * (1 - StretchFlatter * stretch);
         double cx = KnobInset + cell * (_at.Value + 0.5);
 
-        dc.DrawRoundedRectangle(Shades.White(TrackOpacity), null, new Rect(0, 0, w, h), TrackRadius, TrackRadius);
-        dc.DrawRoundedRectangle(Shades.White(KnobOpacity), null,
-            new Rect(cx - knobWidth / 2, (h - knobHeight) / 2, knobWidth, knobHeight), KnobRadius, KnobRadius);
+        double selected = Math.Clamp(_selection.Value, 0, 1);
+        dc.DrawRoundedRectangle(Shades.White(TrackOpacity), null, new Rect(0, 0, w, h), Radius, Radius);
+        if (selected > 0)
+        {
+            double opacity = SelectionOpacity * selected;
+            Brush knob = SelectionColor is { } tint ? _accentShades.Of(tint, opacity) : Shades.White(opacity);
+            dc.DrawRoundedRectangle(knob, null,
+                new Rect(cx - knobWidth / 2, (h - knobHeight) / 2, knobWidth, knobHeight), SelectionRadius, SelectionRadius);
+        }
 
         for (int i = 0; i < _labels.Length; i++)
         {
-            double near = 1 - Math.Clamp(Math.Abs(_at.Value - i), 0, 1);
-            FormattedText label = Format(_labels[i], Shades.White(RestingText + (1 - RestingText) * near));
+            double near = (1 - Math.Clamp(Math.Abs(_at.Value - i), 0, 1)) * selected;
+            double opacity = RestingText + (1 - RestingText) * near;
+            Brush fill = i == _picked && SelectionColor is { } accent
+                ? _accentShades.Of(accent, opacity) : Shades.White(opacity);
+            FormattedText label = Format(_labels[i], fill);
             dc.DrawText(label, new Point(KnobInset + cell * (i + 0.5) - label.Width / 2, (h - label.Height) / 2));
         }
     }

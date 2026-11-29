@@ -24,6 +24,7 @@ sealed class DiscordService : IDisposable
     public DiscordService(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
+        _rpc.HasPluginConnection = () => _bridge.IsConnected;
 
         // Нативный RPC канал
         _rpc.Connected += user => Post(() => OnRpcLinked(user));
@@ -251,6 +252,11 @@ sealed class DiscordService : IDisposable
         PluginVersion = "";
         if (!_rpc.IsConnected)
         {
+            if (Started && !_bridge.IsConnected)
+            {
+                _rpc.Stop();
+                _rpc.Start();
+            }
             _speaking.Clear();
             bool wasInCall = InCall;
             Voice = NoCall;

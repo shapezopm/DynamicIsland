@@ -25,6 +25,7 @@ public sealed class Goo : FrameworkElement
 
     Rect _pill = Rect.Empty, _bubble = Rect.Empty, _oppositeBubble = Rect.Empty;
     double _radius;
+    bool _flashing;
 
     public Goo() => _edge = new Pen(_rim, 2 * RimWidth) { LineJoin = PenLineJoin.Round };
 
@@ -48,6 +49,8 @@ public sealed class Goo : FrameworkElement
 
     public void StartFlashing(Color color, TimeSpan round)
     {
+        _flashing = true;
+        InvalidateVisual();
         _flash.Edge.Color = _flash.Mist.Color = color;
         _flash.Edge.BeginAnimation(Brush.OpacityProperty, Flashes(1));
         _flash.Mist.BeginAnimation(Brush.OpacityProperty, Flashes(HazeOpacity));
@@ -63,8 +66,11 @@ public sealed class Goo : FrameworkElement
 
     public void StopFlashing()
     {
+        if (!_flashing) return;
+        _flashing = false;
         _flash.Edge.BeginAnimation(Brush.OpacityProperty, null);
         _flash.Mist.BeginAnimation(Brush.OpacityProperty, null);
+        InvalidateVisual();
     }
 
     public void SetShape(Rect pill, double radius, Rect bubble, Rect oppositeBubble)
@@ -114,10 +120,11 @@ public sealed class Goo : FrameworkElement
 
         dc.PushClip(outside);
         dc.DrawGeometry(null, _edge, body);
-        dc.DrawGeometry(null, _flash.Line, body);
+        if (_flashing) dc.DrawGeometry(null, _flash.Line, body);
         dc.Pop();
         dc.DrawGeometry(_fill, null, body);
-        foreach (Pen mist in _flash.Mists) dc.DrawGeometry(null, mist, body);
+        if (_flashing)
+            foreach (Pen mist in _flash.Mists) dc.DrawGeometry(null, mist, body);
     }
 
     sealed class Light

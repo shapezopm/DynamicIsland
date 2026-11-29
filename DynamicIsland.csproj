@@ -11,7 +11,7 @@
     <AssemblyName>DynamicIsland</AssemblyName>
     <RootNamespace>DynamicIsland</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.32.2</Version>
+    <Version>1.32.3</Version>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''">shapezopm/DynamicIsland</UpdateRepository>
     <PublishReadyToRun>false</PublishReadyToRun>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
@@ -25,8 +25,6 @@
   <ItemGroup>
     <Resource Include="Gadgets\*.png" />
     <Resource Include="Assets\Discord\*.png" />
-    <EmbeddedResource Include="docs/releases/v$(Version).md" LogicalName="ReleaseNotes.md"
-                      Condition="Exists('docs/releases/v$(Version).md')" />
     <EmbeddedResource Include="src\Discord\DynamicIslandDiscordBridge.plugin.js" LogicalName="DiscordPlugins/DynamicIslandDiscordBridge.plugin.js" />
     <None Update="scripts\vencord-setup\README.md" TargetPath="Vencord-README.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />

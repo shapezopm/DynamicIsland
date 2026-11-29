@@ -21,16 +21,24 @@ public sealed class RowList : StackPanel
     public static bool GetIsBackAction(DependencyObject row) => (bool)row.GetValue(IsBackActionProperty);
     public static void SetIsBackAction(DependencyObject row, bool value) => row.SetValue(IsBackActionProperty, value);
 
+    public static readonly DependencyProperty SuppressHoverProperty = DependencyProperty.RegisterAttached(
+        "SuppressHover", typeof(bool), typeof(RowList), new PropertyMetadata(false));
+
+    public static bool GetSuppressHover(DependencyObject row) => (bool)row.GetValue(SuppressHoverProperty);
+    public static void SetSuppressHover(DependencyObject row, bool value) => row.SetValue(SuppressHoverProperty, value);
+
     readonly RectangleGeometry _shape = new() { RadiusX = Radius, RadiusY = Radius };
     readonly SolidColorBrush _fill = new(Colors.White) { Opacity = 0 };
     readonly LinearGradientBrush _glassFill = new(
         Color.FromArgb(32, 255, 255, 255), Color.FromArgb(14, 255, 255, 255), 90) { Opacity = 0 };
 
-    readonly Spring _top = new(0), _bottom = new(0);
+    readonly Spring _leading = new(0), _trailing = new(0);
     readonly Spring _shown = new(0), _squish = new(0);
     readonly Spring _glassBack = new(0, 420, 38);
     readonly FrameLoop _loop;
     bool _lit, _pressed;
+
+    bool IsHorizontal => Orientation == Orientation.Horizontal;
 
     public RowList()
     {
@@ -54,6 +62,33 @@ public sealed class RowList : StackPanel
         dc.DrawGeometry(_glassFill, null, _shape);
     }
 
+    protected override Size MeasureOverride(Size available)
+    {
+        int count = InternalChildren.Count;
+        if (!IsHorizontal || count == 0) return base.MeasureOverride(available);
+
+        Size cell = new(available.Width / count, available.Height);
+        double width = 0, height = 0;
+        foreach (UIElement child in InternalChildren)
+        {
+            child.Measure(cell);
+            width = Math.Max(width, child.DesiredSize.Width);
+            height = Math.Max(height, child.DesiredSize.Height);
+        }
+        return new Size(width * count, height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        int count = InternalChildren.Count;
+        if (!IsHorizontal || count == 0) return base.ArrangeOverride(finalSize);
+
+        double width = finalSize.Width / count;
+        for (int i = 0; i < count; i++)
+            InternalChildren[i].Arrange(new Rect(i * width, 0, width, finalSize.Height));
+        return finalSize;
+    }
+
     public void FollowPointer()
     {
         Mouse.Synchronize();
@@ -62,7 +97,8 @@ public sealed class RowList : StackPanel
 
     void UpdateHighlight()
     {
-        ButtonBase? row = InternalChildren.OfType<ButtonBase>().FirstOrDefault(button => button.IsMouseOver);
+        ButtonBase? row = InternalChildren.OfType<ButtonBase>()
+            .FirstOrDefault(button => button.IsMouseOver && !GetSuppressHover(button));
         if (row != null) MoveTo(row);
 
         bool lit = row != null, pressed = row is { IsPressed: true };
@@ -72,30 +108,43 @@ public sealed class RowList : StackPanel
         _pressed = pressed;
         _shown.Target = lit ? 1 : 0;
         _squish.Target = pressed ? 1 : 0;
+        if (IsHorizontal && !SystemParameters.ClientAreaAnimation)
+        {
+            _loop.Stop();
+            _leading.Snap(_leading.Target);
+            _trailing.Snap(_trailing.Target);
+            _shown.Snap(_shown.Target);
+            _squish.Snap(_squish.Target);
+            _glassBack.Snap(_glassBack.Target);
+            ApplyHighlight();
+            return;
+        }
         _loop.Start();
     }
 
     void MoveTo(ButtonBase row)
     {
-        double top = VisualTreeHelper.GetOffset(row).Y, bottom = top + row.RenderSize.Height;
-        _glassBack.Target = Settings.Glass && GetIsBackAction(row) ? 1 : 0;
+        Vector offset = VisualTreeHelper.GetOffset(row);
+        double leading = IsHorizontal ? offset.X : offset.Y;
+        double trailing = leading + (IsHorizontal ? row.RenderSize.Width : row.RenderSize.Height);
+        _glassBack.Target = Settings.Glass && (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
         if (_shown.Value < HiddenBelow)
         {
-            _top.Snap(top);
-            _bottom.Snap(bottom);
+            _leading.Snap(leading);
+            _trailing.Snap(trailing);
             _glassBack.Snap(_glassBack.Target);
             _squish.Value = AppearSquish;
             return;
         }
 
-        if (top != _top.Target)
+        if (leading != _leading.Target)
         {
-            bool down = top > _top.Target;
-            (down ? _bottom : _top).Tune(560, 36);
-            (down ? _top : _bottom).Tune(230, 26);
+            bool forward = leading > _leading.Target;
+            (forward ? _trailing : _leading).Tune(560, 36);
+            (forward ? _leading : _trailing).Tune(230, 26);
         }
-        _top.Target = top;
-        _bottom.Target = bottom;
+        _leading.Target = leading;
+        _trailing.Target = trailing;
     }
 
     void Reset()
@@ -110,8 +159,8 @@ public sealed class RowList : StackPanel
 
     bool Advance(double dt)
     {
-        bool moving = _top.Advance(dt);
-        moving |= _bottom.Advance(dt);
+        bool moving = _leading.Advance(dt);
+        moving |= _trailing.Advance(dt);
         moving |= _shown.Advance(dt);
         moving |= _squish.Advance(dt);
         moving |= _glassBack.Advance(dt);
@@ -122,11 +171,16 @@ public sealed class RowList : StackPanel
     void ApplyHighlight()
     {
         double glass = Settings.Glass ? Math.Clamp(_glassBack.Value, 0, 1) : 0;
-        double x = PressInsetX * _squish.Value + GlassBackInsetX * glass;
-        double y = PressInsetY * _squish.Value + GlassBackInsetY * glass;
-        _shape.Rect = new Rect(x, _top.Value + y,
-            Math.Max(ActualWidth - x * 2, 0), Math.Max(_bottom.Value - _top.Value - y * 2, 0));
+        bool horizontal = IsHorizontal;
+        double x = horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + GlassBackInsetX * glass;
+        double y = horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + GlassBackInsetY * glass;
+        double extent = Math.Max(_trailing.Value - _leading.Value - (horizontal ? x : y) * 2, 0);
+        _shape.RadiusX = _shape.RadiusY = horizontal ? 9 : Radius;
+        _shape.Rect = horizontal
+            ? new Rect(_leading.Value + x, y, extent, Math.Max(ActualHeight - y * 2, 0))
+            : new Rect(x, _leading.Value + y, Math.Max(ActualWidth - x * 2, 0), extent);
         double shown = Math.Clamp(_shown.Value, 0, 1), pressed = Math.Clamp(_squish.Value, 0, 1);
+        if (horizontal) shown *= 0.8;
         _fill.Opacity = shown * (1 - glass) * (HoverOpacity + (PressOpacity - HoverOpacity) * pressed);
         _glassFill.Opacity = shown * glass * (0.85 + 0.15 * pressed);
     }

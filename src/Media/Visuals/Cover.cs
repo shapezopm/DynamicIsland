@@ -23,11 +23,11 @@ public sealed class Cover : Grid
         Clip = Squircle.Of(new Rect(info.NewSize), Radius);
     }
 
-    public void Show(ImageSource? art, int direction)
+    public void Show(ImageSource? art, int direction, bool immediate = false)
     {
         Border? old = _shown;
         Border? next = _shown = art != null ? CreateLayer(art) : null;
-        if (!IsVisible || ActualWidth <= 0)
+        if (immediate || !IsVisible || ActualWidth <= 0)
         {
             Children.Clear();
             if (next != null) Children.Add(next);

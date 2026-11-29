@@ -26,6 +26,7 @@ public partial class MainWindow
     double _pointerAt;
     Vector _pointerSpeed;
     double _pull, _leanDrag;
+    View? _pressedCoverView;
 
     void Island_MouseEnter(object sender, MouseEventArgs e)
     {
@@ -37,6 +38,7 @@ public partial class MainWindow
     void Island_MouseLeave(object sender, MouseEventArgs e)
     {
         _hovered = _pressed = false;
+        EndCoverPress();
         StirLyrics();
         UpdateTargets();
         if (_panel != Panel.None && _view != View.Message && !_weatherGesture.Active && _weatherPan is null) _collapseTimeout.Start(CollapseDelay);
@@ -48,6 +50,11 @@ public partial class MainWindow
         // The lyrics editor owns the pointer: a stray click or a selection that ends outside the box must not collapse it.
         if (_lyricsEditorOpen || _textEntryOpen) return;
         _pressed = true;
+        if (_view is View.MediaBig or View.Toast && ArtSpot.IsMouseOver)
+        {
+            _pressedCoverView = _view;
+            ArtPress.Opacity = 1;
+        }
         if (_panel == Panel.None && !_ringing && Island.CaptureMouse())
         {
             _grab = Grab.Held;
@@ -55,7 +62,7 @@ public partial class MainWindow
             _pointerAt = _clock.Elapsed.TotalSeconds;
             _pointerSpeed = default;
         }
-        UpdateTargets();
+        if (_pressedCoverView is null) UpdateTargets();
     }
 
     void Root_MouseMove(object sender, MouseEventArgs e)
@@ -76,6 +83,7 @@ public partial class MainWindow
         {
             if (Math.Abs(moved.X) < DragThreshold && Math.Abs(moved.Y) < DragThreshold) return;
             _grab = Math.Abs(moved.X) > Math.Abs(moved.Y) ? Grab.Lean : Grab.Pull;
+            EndCoverPress();
             if (_grab == Grab.Pull) _morphing = true;
         }
         if (_grab == Grab.Pull) _pull = Math.Max(moved.Y, 0);
@@ -91,9 +99,17 @@ public partial class MainWindow
         _pressed = false;
 
         Grab grab = _grab;
+        bool openToastSource = EndCoverPress() == View.Toast && grab is Grab.Held or Grab.None && _view == View.Toast
+            && new Rect(ArtSpot.RenderSize).Contains(e.GetPosition(ArtSpot));
         double pulled = _pull, leant = _leanDrag;
         Vector pace = _clock.Elapsed.TotalSeconds - _pointerAt < PointerRestSeconds ? _pointerSpeed / Math.Max(_userScale.Value, MinScale) : default;
         ReleaseGrab();
+        if (openToastSource)
+        {
+            e.Handled = true;
+            _ = OpenMediaSourceAsync();
+            return;
+        }
 
         // Режим ожидания с погодой: островок делится пополам. Клик в правой половине (любая часть островка)
         // открывает погоду, в левой — главное окно, как раньше. Перетаскивание не меняем.
@@ -189,6 +205,7 @@ public partial class MainWindow
         if (_grab == Grab.None) return;
         ReleaseGrab();
         _pressed = false;
+        EndCoverPress();
     }
 
     void Island_LostMouseCapture(object sender, MouseEventArgs e)
@@ -260,9 +277,15 @@ public partial class MainWindow
         int step = up ? 1 : -1;
         e.Handled = true;
         if (Native.IsCtrlDown) SwitchSource(-step);
-        else if (_view == View.Weather) { if (!_weatherWebPane && WeatherDaysView.IsMouseOver) ScrollWeatherDays(-step); }
+        else if (_view == View.Weather)
+        {
+            if (!_weatherWebPane && WeatherStrip.IsMouseOver)
+                ScrollWeather(-Native.PhysicalTouchpadWheelDelta(e.Delta) * HourColumn / WheelDelta);
+            else if (!_weatherWebPane && WeatherDaysView.IsMouseOver)
+                ScrollWeatherDays(-step);
+        }
         else if (_view == View.VoiceBig && AdjustMemberVolume(step)) { }
-        else if (_view == View.TimerSet) ChangeSetup(step);
+        else if (_view == View.TimerSet) AdjustTimerWheel(Native.PhysicalTouchpadWheelDelta(e.Delta));
         else if (_view == View.Look && SizeRow.IsMouseOver) SetScale(Settings.Scale + step * ScaleStep);
         else if (_view == View.Look && GapRow.IsMouseOver) SetGap(Settings.Gap + step * GapStep);
         else if (_view == View.Look && LookOverflow > 0) ScrollLook(-step);

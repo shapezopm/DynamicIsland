@@ -60,6 +60,7 @@ public partial class MainWindow
     void UpdateMiniIsland(DateTime now, WeatherService.Report? weather)
     {
         MiniComponent parts = Settings.MiniComponents;
+        MiniSettingsState.Text = parts != 0 ? "Вкл" : "Выкл";
         string clock = MiniClockText(now, parts);
         IdleClock.Text = clock;
         IdleClock.Visibility = clock.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
