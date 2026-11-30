@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -13,9 +14,12 @@ public partial class MainWindow
     const double PressedScale = 0.93, PressedOpenScale = 0.975, HoverScale = 1.07;
     const double BubbleGap = 7;
     const double BubbleTuckFactor = 1.6;
-    const double BubbleVisibleSplit = 0.01, BubbleClickableSplit = 0.75;
+    const double BubbleVisibleSplit = 0.01, BubbleClickableSplit = 0.75, DetachedBubbleClickableOpacity = 0.3;
     const double RecordBubbleWidth = 78, TimerBubbleWidth = 78, ShelfBubbleWidth = 54;
-    const double BubbleOverlap = 11;
+    const double BubbleOverlap = 11, AlarmBubbleWidth = 86, StopwatchBubbleWidth = 86;
+    const double InlineTimerWidth = 64, InlineAlarmWidth = 64, InlineStopwatchWidth = 64;
+    const double InlineClockEndInset = 7, InlineClockSegmentGap = 7;
+    const double RailEdgePadding = 12;
     const double ShelfBubblePadding = 13, ShelfBubblePaddingWithTimer = 10;
     const double MinViewScale = 0.5, MaxViewScale = 1.15;
     const double CacheScaleTolerance = 0.001;
@@ -25,9 +29,18 @@ public partial class MainWindow
     readonly Spring _width = new(34), _height = new(34), _radius = new(17);
     readonly Spring _scale = new(1, 320, 20), _offsetY = new(0, 260, 26), _leanX = new(0);
     readonly Spring _userScale = new(Settings.Scale / 100.0, 240, 26), _topGap = new(Settings.Gap, 240, 26);
-    readonly Spring _bubbleSplit = new(0), _bubbleScale = new(1, 320, 20);
+    readonly Spring _bubbleSplit = new(0), _bubbleScale = new(1, 320, 20), _bubbleBelow = new(0, 300, 30);
+    readonly Spring _leftClockSplit = new(0), _leftClockScale = new(1, 320, 20);
     readonly Spring _lyricSnapX = new(0, 200, 28), _lyricSnapY = new(0, 200, 28);
     readonly Spring _bubbleRecord = new(0, 260, 24), _bubbleTimer = new(0, 260, 24), _bubbleShelf = new(0, 260, 24), _shelfBubbleWidth = new(ShelfBubbleWidth, 260, 24);
+    readonly Spring _bubbleAlarm = new(0, 260, 24), _bubbleStopwatch = new(0, 260, 24);
+    readonly Spring _inlineClockWidth = new(0, 260, 24);
+    readonly record struct BubbleHit(Panel Panel, double Left, double Right);
+    readonly List<BubbleHit> _bubbleHits = new(6);
+    readonly List<BubbleHit> _inlineClockHits = new(3);
+    bool _clockRailTransition;
+    double _bubbleOutlineOpacity = 1;
+    bool _bubbleOutlineDetached;
     readonly FrameLoop _shapeLoop;
     readonly Glass _glass;
     readonly Spring[] _springs;
@@ -36,7 +49,6 @@ public partial class MainWindow
     bool _morphing;
     bool _shapeDirty;
     bool _shadowDeferred;
-    bool _callBubbleOnLeft;
     bool _simplifiedAnimationEffects;
     int _lateShapeFrames;
     readonly DelayedAction _restoreAnimationEffects;
@@ -77,8 +89,12 @@ public partial class MainWindow
     {
         PillShape shape = ShapeOf(_view);
         bool compact = shape.Height < CompactMaxHeight;
-        double pull = RubberBand(_pull, MaxPull), lean = Math.Sign(_leanDrag) * RubberBand(Math.Abs(_leanDrag), MaxLean);
-        bool dragging = _grab is Grab.Pull or Grab.Lean;
+        bool detachedVoice = _grabSurface == DiscordDetachedVoice;
+        double pull = RubberBand(_pull, MaxPull);
+        double lean = detachedVoice ? 0 : Math.Sign(_leanDrag) * RubberBand(Math.Abs(_leanDrag), MaxLean);
+        bool dragging = !detachedVoice && _grab is (Grab.Pull or Grab.Lean);
+        _callVoiceLean.Target = detachedVoice ? Math.Sign(_leanDrag) * RubberBand(Math.Abs(_leanDrag), MaxCallVoiceLean) : 0;
+        UpdateBubbleTargets(compact);
         _width.Target = shape.Width + pull * PullWidening + Math.Abs(lean) * LeanStretch;
         _height.Target = shape.Height + pull;
         _radius.Target = shape.Radius + pull * PullRounding;
@@ -88,15 +104,18 @@ public partial class MainWindow
             _coverLeft.Target = spot.CoverLeft;
             _coverTop.Target = spot.CoverTop + pull / 2;
             _barsCenterY.Target = spot.BarsCenterY + pull / 2;
-            AimCoverAtWholePixels(spot, shape.Width);
+            AimCoverAtWholePixels(spot, shape.Width, _inlineClockWidth.Target);
         }
         if (dragging) TuneDragSprings(true);
-        UpdateBubbleTargets(compact);
         _offsetY.Target = (HiddenByFullscreen || _sentAway) && !_ringing ? -(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale) : 0;
-        bool pressShape = _pressed && _pressedCoverView is null;
-        _scale.Target = dragging ? 1 : pressShape ? (compact ? PressedScale : PressedOpenScale) : _hovered && compact ? HoverScale : 1;
-        _bubbleScale.Target = _bubblePressed ? PressedScale : _bubbleHovered ? HoverScale : 1;
-        _callVoiceScale.Target = _callVoicePressed ? PressedScale : _callVoiceHovered ? HoverScale : 1;
+        bool inline = Settings.ClockActivitiesInline;
+        bool pressShape = _pressed && _pressedCoverView is null || inline && _pressedBubble == InlineClockRail;
+        bool hoverShape = _hovered || inline && _inlineClockHovered;
+        _scale.Target = dragging ? 1 : pressShape ? (compact ? PressedScale : PressedOpenScale) : hoverShape && compact ? HoverScale : 1;
+        _bubbleScale.Target = _pressedBubble == Bubble ? PressedScale : _bubbleHovered ? HoverScale : 1;
+        _leftClockScale.Target = !ClockRailOnLeft ? 1
+            : _pressedBubble == InlineClockRail ? PressedScale : _inlineClockHovered ? HoverScale : 1;
+        _callVoiceScale.Target = detachedVoice && _grab == Grab.Lean ? 1 : _callVoicePressed ? PressedScale : _callVoiceHovered ? HoverScale : 1;
         StartShapeLoop();
     }
 
@@ -104,31 +123,50 @@ public partial class MainWindow
     {
         SyncMiniBubble(MiniWeatherReport());
         bool record = _obs.Recording && _view != View.Record;
-        bool timer = _countdown.IsActive && _view != View.Timer, shelf = ShowShelfCount || ShowSeparateWeather;
-        bool split = compact && (record || timer || shelf);
-        if (_callBubbleOnLeft != WantsCallBubbleOnLeft)
+        bool timer = _countdown.IsActive && _view != View.Timer;
+        bool alarm = _nextClockAlarm is not null && _view != View.AlarmCompact;
+        bool stopwatch = ClockStopwatchInIsland && _view != View.StopwatchCompact;
+        bool shelf = ShowShelfCount || ShowSeparateWeather;
+        bool inline = Settings.ClockActivitiesInline;
+        bool left = ClockRailOnLeft;
+        bool hasClock = timer || alarm || stopwatch;
+        if (inline)
         {
-            if (_bubbleSplit.Value > BubbleVisibleSplit)
-                split = false;
-            else
-                _callBubbleOnLeft = WantsCallBubbleOnLeft;
+            TimerView.Width = CompactClockBaseWidth(View.Timer);
+            AlarmCompactView.Width = CompactClockBaseWidth(View.AlarmCompact);
+            StopwatchCompactView.Width = CompactClockBaseWidth(View.StopwatchCompact);
         }
+        MoveClockSegments(inline || left ? InlineClockBody : BubbleBody);
+        _inlineClockWidth.Target = compact && inline ? InlineClockWidth(timer, alarm, stopwatch) : 0;
+        bool split = compact && (record || shelf || !inline && !left && hasClock);
         _bubbleSplit.Target = split ? 1 : 0;
+        _leftClockSplit.Target = compact && left && hasClock ? 1 : 0;
         if (compact) _bubbleSplit.Tune(140, 17);
         else _bubbleSplit.Tune(300, 30);
+        _leftClockSplit.Tune(_bubbleSplit.Stiffness, _bubbleSplit.Damping);
         _callVoiceSplit.Tune(_bubbleSplit.Stiffness, _bubbleSplit.Damping);
-        if (!split) return;
+        if (!compact) return;
 
         _bubbleRecord.Target = record ? 1 : 0;
         _bubbleTimer.Target = timer ? 1 : 0;
+        _bubbleAlarm.Target = alarm ? 1 : 0;
+        _bubbleStopwatch.Target = stopwatch ? 1 : 0;
         _bubbleShelf.Target = shelf ? 1 : 0;
         if (shelf) _shelfBubbleWidth.Target = MeasureShelfBubble();
-        if (_bubbleSplit.Value >= BarelyVisible) return;
-
-        _bubbleRecord.Snap(_bubbleRecord.Target);
-        _bubbleTimer.Snap(_bubbleTimer.Target);
-        _bubbleShelf.Snap(_bubbleShelf.Target);
-        _shelfBubbleWidth.Snap(_shelfBubbleWidth.Target);
+        _bubbleBelow.Target = !inline && !left && hasClock && Settings.ClockActivityPlacement == 1 ? 1 : 0;
+        if (!inline && (left ? _leftClockSplit.Value : _bubbleSplit.Value) < BarelyVisible)
+        {
+            _bubbleTimer.Snap(_bubbleTimer.Target);
+            _bubbleAlarm.Snap(_bubbleAlarm.Target);
+            _bubbleStopwatch.Snap(_bubbleStopwatch.Target);
+        }
+        if (_bubbleSplit.Value < BarelyVisible)
+        {
+            _bubbleBelow.Snap(_bubbleBelow.Target);
+            _bubbleRecord.Snap(_bubbleRecord.Target);
+            _bubbleShelf.Snap(_bubbleShelf.Target);
+            _shelfBubbleWidth.Snap(_shelfBubbleWidth.Target);
+        }
     }
 
     static double RubberBand(double distance, double limit) => limit * (1 - 1 / (distance * DragFollow / limit + 1));
@@ -190,7 +228,7 @@ public partial class MainWindow
             if (weather) weatherMoving |= active;
             else sceneMoving |= active;
         }
-        foreach (var (viewer, spring) in _weatherLists)
+        foreach (var (viewer, spring) in _smoothLists)
         {
             if (!viewer.IsVisible) { spring.Snap(viewer.VerticalOffset); continue; }
             if (!(Math.Abs(spring.Value - spring.Target) < 0.005 && Math.Abs(spring.Velocity) < 0.05))
@@ -198,12 +236,6 @@ public partial class MainWindow
                 listMoving |= spring.Advance(dt);
                 viewer.ScrollToVerticalOffset(Math.Clamp(spring.Value, 0, viewer.ScrollableHeight));
             }
-        }
-        if (_callBubbleOnLeft != WantsCallBubbleOnLeft
-            && _bubbleSplit.Value <= BubbleVisibleSplit)
-        {
-            UpdateBubbleTargets(ShapeOf(_view).Height < CompactMaxHeight);
-            sceneMoving = true;
         }
         bool moving = sceneMoving || weatherMoving || listMoving;
         bool redrawShape = _shapeDirty || sceneChanged || _morphing;
@@ -221,7 +253,9 @@ public partial class MainWindow
 
     void ApplyShape()
     {
-        double w = Math.Max(_width.Value, MinPillSize), h = Math.Max(_height.Value, MinPillSize);
+        double inlineWidth = Math.Max(0, _inlineClockWidth.Value);
+        double contentWidth = Math.Max(_width.Value, MinPillSize);
+        double w = contentWidth + inlineWidth, h = Math.Max(_height.Value, MinPillSize);
         double r = Math.Clamp(_radius.Value, 0, Math.Min(w, h) / 2);
         var pill = new Rect((HostWidth - w) / 2, 0, w, h);
         double scale = Math.Max(_scale.Value, MinScale), size = Math.Max(_userScale.Value, MinScale);
@@ -236,8 +270,10 @@ public partial class MainWindow
             if (!_shadowDeferred && !_simplifiedAnimationEffects) UpdateShadowGeometry();
         }
 
-        FitMediaViews(w, h);
+        var contentPill = new Rect(pill.Left, pill.Top, contentWidth, h);
+        FitMediaViews(contentPill.Width, h);
         if (_morphing) FitViews(w, h);
+        ShiftCompactClockContent(inlineWidth);
         ApplyShelfScroll();
         if (WeatherView.IsVisible) ApplyWeatherScroll();
         ApplyWeatherPageTransition();
@@ -246,16 +282,23 @@ public partial class MainWindow
         StretchVolumeBar();
 
         IslandScale.ScaleX = IslandScale.ScaleY = scale;
+        PlaceCoverAndBars(contentPill);
+        Rect leftClock = PlaceClockRail(pill, r, contentPill.Right, inlineWidth, scale, out double leftClockOpacity);
+        Rect voice = PlaceDetachedDiscordVoice(pill, r, scale);
+        Rect bubble = PlaceBubble(pill, r, scale, voice);
+        double lean = _leanX.Value;
+        if (!bubble.IsEmpty || !leftClock.IsEmpty || inlineWidth > 0)
+        {
+            Rect occupied = Rect.Union(Rect.Union(pill, bubble), Rect.Union(voice, leftClock));
+            (size, lean) = FitClockRail(occupied, scale, size, lean, Math.Min(Width, SystemParameters.PrimaryScreenWidth));
+        }
         RootSize.ScaleX = RootSize.ScaleY = size;
         RootMove.Y = _offsetY.Value + _topGap.Value / size;
         double pixels = Math.Max(size * dpi, MinScale);
-        RootLean.X = Math.Round(_leanX.Value * pixels) / pixels;
+        RootLean.X = Math.Round(lean * pixels) / pixels;
         SharpenLyricCache(dpi);
 
-        PlaceCoverAndBars(pill);
-        Rect bubble = PlaceBubble(pill, r, scale);
-        Rect voice = PlaceDetachedDiscordVoice(pill, r, scale);
-        Body.SetShape(pill, r, bubble, voice);
+        Body.SetShape(pill, r, bubble, voice, _bubbleOutlineOpacity, _bubbleOutlineDetached, leftClock, leftClockOpacity);
         CutGlass(dpi);
     }
 
@@ -296,7 +339,7 @@ public partial class MainWindow
         if (!_glass.IsOn || Body.TransformToAncestor(this) is not Transform place) return;
         Matrix toPixels = place.Value;
         toPixels.Scale(dpi, dpi);
-        _glass.Cut(Body.PillInside, Body.BubbleInside, Body.OppositeBubbleInside, toPixels);
+        _glass.Cut(Body.PillInside, Body.BubbleInside, Body.OppositeBubbleInside, Body.ClockRailInside, toPixels);
     }
 
     void SyncGlass(bool animate)
@@ -356,27 +399,221 @@ public partial class MainWindow
             width * sideScale / pillScale, height * sideScale / pillScale);
     }
 
-    Rect PlaceBubble(Rect pill, double r, double scale)
+    static (double Scale, double Shift) FitClockRail(Rect occupied, double pillScale,
+        double requestedScale, double lean, double viewport)
+    {
+        double size = Math.Max(MinScale, Math.Min(requestedScale, viewport / (occupied.Width * pillScale + 2 * RailEdgePadding)));
+        double half = Math.Max(0, viewport / (2 * size) - RailEdgePadding);
+        double left = (occupied.Left - HostWidth / 2) * pillScale;
+        double right = (occupied.Right - HostWidth / 2) * pillScale;
+        double minimum = -half - left;
+        return (size, Math.Clamp(lean, minimum, Math.Max(minimum, half - right)));
+    }
+
+    static bool IsExpandedClock(View view) =>
+        view is View.ClockAlarm or View.TimerBig or View.TimerSet or View.ClockStopwatch or View.ClockSettings;
+
+    static bool ClockRailOnLeft => !Settings.ClockActivitiesInline && Settings.ClockActivityPlacement == 0;
+
+    static double ClockAlarmBubbleWidth => Settings.Clock24Hour ? AlarmBubbleWidth : AlarmBubbleWidth + 24;
+
+    static bool AlarmTimeHasSeconds(string text) => text.IndexOf(':') != text.LastIndexOf(':');
+
+    double TightAlarmWidth => InlineAlarmWidth + (AlarmTimeHasSeconds(BubbleAlarmText.Text) ? 16 : 0)
+        + (Settings.Clock24Hour ? 0 : 24);
+    double TightStopwatchWidth => InlineStopwatchWidth + (BubbleStopwatchText.Text.Length > 5 ? 20 : 0);
+
+    double CompactClockBaseWidth(View view)
+    {
+        bool sharesPill = view != View.Timer && _countdown.IsActive
+            || view != View.AlarmCompact && _nextClockAlarm is not null
+            || view != View.StopwatchCompact && ClockStopwatchInIsland;
+        if (!sharesPill) return PillShapes[view].Width;
+
+        return 8 + (view switch
+        {
+            View.Timer => InlineTimerWidth,
+            View.AlarmCompact => TightAlarmWidth,
+            _ => TightStopwatchWidth,
+        });
+    }
+
+    static double InlineSegmentWidth(Grid segment)
+    {
+        UIElement content = segment.Children[0];
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return Math.Ceiling(content.DesiredSize.Width);
+    }
+
+    double InlineClockWidth(bool timer, bool alarm, bool stopwatch)
+    {
+        int count = (timer ? 1 : 0) + (alarm ? 1 : 0) + (stopwatch ? 1 : 0);
+        if (count == 0) return 0;
+        return (timer ? InlineSegmentWidth(BubbleTimer) : 0)
+            + (alarm ? InlineSegmentWidth(BubbleAlarm) : 0)
+            + (stopwatch ? InlineSegmentWidth(BubbleStopwatch) : 0)
+            + InlineClockSegmentGap * (count - 1) + InlineClockEndInset + InlineClockRail.Padding.Left;
+    }
+
+    void MoveClockSegments(Grid host)
+    {
+        if (BubbleTimer.Parent is not Grid previous || previous == host) return;
+        int index = host == BubbleBody ? 1 : 0;
+        foreach (FrameworkElement segment in new[] { BubbleTimer, BubbleAlarm, BubbleStopwatch })
+        {
+            previous.Children.Remove(segment);
+            host.Children.Insert(index++, segment);
+        }
+    }
+
+    void ShiftCompactClockContent(double width)
+    {
+        foreach (FrameworkElement view in _views.Values)
+        {
+            if (view.Visibility == Visibility.Visible && view.Height < CompactMaxHeight)
+                ((TranslateTransform)((TransformGroup)view.RenderTransform).Children[3]).X = -width / 2;
+        }
+    }
+
+    Rect PlaceClockRail(Rect pill, double radius, double inlineStart, double inlineWidth, double scale, out double opacity)
+    {
+        bool inline = Settings.ClockActivitiesInline;
+        opacity = inline ? 1 : Math.Clamp(VisibleBubbleSplit(_leftClockSplit.Value, pill.Height), 0, 1);
+        bool visible = inline ? inlineWidth > 1 && pill.Height < CompactMaxHeight
+            : ClockRailOnLeft && opacity > BubbleVisibleSplit;
+        InlineClockRail.SetVisible(visible);
+        _inlineClockHits.Clear();
+        if (!visible) return Rect.Empty;
+
+        bool interactive = inline || _leftClockSplit.Target > 0 && opacity > DetachedBubbleClickableOpacity
+            && !IsExpandedClock(_view);
+        double used = 0, presence = 0;
+        PlaceClockSegments(ref used, ref presence, interactive ? _inlineClockHits : null, tight: inline);
+        InlineClockRail.IsHitTestVisible = _inlineClockHits.Count > 0;
+        InlineClockRail.Opacity = opacity;
+        if (inline)
+        {
+            InlineClockRail.Width = inlineWidth;
+            InlineClockScale.ScaleX = InlineClockScale.ScaleY = scale;
+            InlineClockMove.X = (inlineStart - HostWidth / 2) * scale + inlineWidth / 2;
+            return Rect.Empty;
+        }
+
+        double width = Math.Max(used, InlineClockRail.Height);
+        double railScale = Math.Max(_leftClockScale.Value, MinScale);
+        InlineClockRail.Width = width;
+        InlineClockScale.ScaleX = InlineClockScale.ScaleY = railScale;
+        Rect shape = SideBubbleShape(pill, radius, scale, width, InlineClockRail.Height, railScale, 1, left: true, out double offset);
+        InlineClockMove.X = offset;
+        return shape;
+    }
+
+    Rect PlaceBubble(Rect pill, double r, double scale, Rect voice)
     {
         double split = VisibleBubbleSplit(_bubbleSplit.Value, pill.Height);
-        double bubble = Math.Max(_bubbleScale.Value, MinScale);
-        double record = Math.Max(_bubbleRecord.Value, 0), timer = Math.Max(_bubbleTimer.Value, 0), shelf = Math.Max(_bubbleShelf.Value, 0);
-        double seams = record * timer + timer * shelf + record * shelf * (1 - Math.Clamp(timer, 0, 1));
-        double wide = Math.Max(RecordBubbleWidth * record + TimerBubbleWidth * timer + _shelfBubbleWidth.Value * shelf - BubbleOverlap * seams, Bubble.Height);
-        bool apart = split > BubbleVisibleSplit;
+        bool clockOnLeft = ClockRailOnLeft;
+        double below = clockOnLeft ? 0 : Math.Clamp(_bubbleBelow.Value, 0, 1);
+        bool transitioning = _clockRailTransition || IsExpandedClock(_view);
+        bool hasDetachedClocks = !Settings.ClockActivitiesInline && !clockOnLeft
+            && (_bubbleTimer.Value > BubbleVisibleSplit || _bubbleAlarm.Value > BubbleVisibleSplit || _bubbleStopwatch.Value > BubbleVisibleSplit);
+        _bubbleOutlineDetached = transitioning || hasDetachedClocks || clockOnLeft && BubbleWeather.Visibility == Visibility.Visible;
+        double bottomFade = Math.Clamp((Bubble.Height * scale + BubbleGap - pill.Height * scale) / BubbleGap, 0, 1);
+        double opacity = Math.Clamp(split, 0, 1);
+        if (_bubbleOutlineDetached && below > 0.95)
+            opacity *= bottomFade;
+        _bubbleOutlineOpacity = _bubbleOutlineDetached ? opacity : 1;
+        bool apart = (_bubbleOutlineDetached ? opacity : split) > BubbleVisibleSplit;
         Bubble.SetVisible(apart);
+        bool interactive = apart && _bubbleSplit.Target > 0 && !IsExpandedClock(_view)
+            && (_bubbleOutlineDetached ? opacity > DetachedBubbleClickableOpacity : split > BubbleClickableSplit);
+        _bubbleHits.Clear();
+        if (!apart)
+        {
+            Bubble.IsHitTestVisible = false;
+            return Rect.Empty;
+        }
+
+        double width = 0, presence = 0;
+        var hits = interactive ? _bubbleHits : null;
+        PlaceBubbleSegment(BubbleRecord, _bubbleRecord, RecordBubbleWidth, Panel.Record, ref width, ref presence, hits);
+        if (!Settings.ClockActivitiesInline && !clockOnLeft) PlaceClockSegments(ref width, ref presence, hits);
+        double beforeShelf = presence;
+        double shelfWidth = _shelfBubbleWidth.Value;
+        double shelfStart = PlaceBubbleSegment(BubbleShelfSegment, _bubbleShelf, shelfWidth, Panel.None, ref width, ref presence, null);
+        if (interactive && _bubbleShelf.Target > 0 && BubbleShelfSegment.Opacity > 0.5)
+        {
+            if (ShowSeparateWeather && ShowShelfCount)
+            {
+                double boundary = Math.Clamp(BubbleWeather.DesiredSize.Width + ShelfBubblePadding - BubbleWeather.Margin.Right / 2, 0, shelfWidth);
+                _bubbleHits.Add(new(Panel.Weather, shelfStart, shelfStart + boundary));
+                _bubbleHits.Add(new(Panel.Shelf, shelfStart + boundary, shelfStart + shelfWidth));
+            }
+            else _bubbleHits.Add(new(ShowSeparateWeather ? Panel.Weather : Panel.Shelf, shelfStart, shelfStart + shelfWidth));
+        }
+        Bubble.IsHitTestVisible = _bubbleHits.Count > 0;
+        BubbleShelf.Margin = new Thickness(0, 0, ShelfBubblePadding + (ShelfBubblePaddingWithTimer - ShelfBubblePadding)
+            * beforeShelf, 0);
+
+        double wide = Math.Max(width, Bubble.Height);
         Bubble.Width = wide;
-        BubbleRecord.Opacity = Math.Clamp(record * 2 - 1, 0, 1);
-        BubbleTimer.Opacity = Math.Clamp(timer * 2 - 1, 0, 1);
-        BubbleTimer.Margin = new Thickness((RecordBubbleWidth - BubbleOverlap) * record, 0, 0, 0);
-        BubbleShelf.Opacity = Math.Clamp(shelf * 2 - 1, 0, 1);
-        BubbleShelf.Margin = new Thickness(0, 0, ShelfBubblePadding + (ShelfBubblePaddingWithTimer - ShelfBubblePadding) * Math.Clamp(Math.Max(timer, record), 0, 1), 0);
+        double bubble = Math.Max(_bubbleScale.Value, MinScale);
         BubbleScale.ScaleX = BubbleScale.ScaleY = bubble;
-        BubbleBody.Opacity = BubbleContentOpacity(split);
-        Bubble.IsHitTestVisible = split > BubbleClickableSplit && (!ShowsVoice || _bubbleSplit.Target > 0);
-        Rect shape = SideBubbleShape(pill, r, scale, wide, Bubble.Height, bubble, split, _callBubbleOnLeft, out double offset);
-        BubbleMove.X = offset;
-        return apart ? shape : Rect.Empty;
+        BubbleBody.Opacity = _bubbleOutlineDetached ? opacity : BubbleContentOpacity(split);
+        double separation = _bubbleOutlineDetached ? 1 : split;
+        Rect shape = SideBubbleShape(pill, r, scale, wide, Bubble.Height, bubble, separation, left: false, out double offset);
+        // The Discord bubble stays on the right, ahead of the activity rail when they share that side.
+        double voiceLead = voice.IsEmpty ? 0 : Math.Max(0, voice.Right - pill.Right) * scale * separation;
+        double lowerRest = Math.Min(pill.Height, Bubble.Height) * scale + BubbleGap;
+        if (transitioning) below = below > 0.95 ? 1 : 0;
+        BubbleMove.X = (offset + voiceLead) * (1 - below);
+        BubbleMove.Y = lowerRest * below;
+        shape.Offset((BubbleMove.X - offset) / scale, BubbleMove.Y / scale);
+        return shape;
+    }
+
+    void PlaceClockSegments(ref double width, ref double presence, List<BubbleHit>? hits, bool tight = false)
+    {
+        double overlap = tight ? -InlineClockSegmentGap : BubbleOverlap;
+        PlaceBubbleSegment(BubbleTimer, _bubbleTimer, tight ? InlineSegmentWidth(BubbleTimer) : TimerBubbleWidth,
+            Panel.Timer, ref width, ref presence, hits, overlap);
+        PlaceBubbleSegment(BubbleAlarm, _bubbleAlarm, tight ? InlineSegmentWidth(BubbleAlarm) : ClockAlarmBubbleWidth,
+            Panel.ClockAlarm, ref width, ref presence, hits, overlap);
+        PlaceBubbleSegment(BubbleStopwatch, _bubbleStopwatch, tight ? InlineSegmentWidth(BubbleStopwatch) : StopwatchBubbleWidth,
+            Panel.ClockStopwatch, ref width, ref presence, hits, overlap);
+    }
+
+    static double PlaceBubbleSegment(FrameworkElement element, Spring spring, double segmentWidth, Panel panel,
+        ref double width, ref double presence, List<BubbleHit>? hits, double overlap = BubbleOverlap)
+    {
+        double amount = Math.Clamp(spring.Value, 0, 1);
+        double start = width - overlap * presence * amount;
+        element.Opacity = Math.Clamp(amount * 2 - 1, 0, 1);
+        element.Width = segmentWidth;
+        element.Margin = new Thickness(start, 0, 0, 0);
+        width = start + segmentWidth * amount;
+        presence += (1 - presence) * amount;
+        if (spring.Target > 0 && element.Opacity > 0.5)
+            hits?.Add(new(panel, start, start + segmentWidth));
+        return start;
+    }
+
+    Panel InlineClockPanelAt(double x) => HitBubblePanel(x, _inlineClockHits);
+
+    Panel BubblePanelAt(double x) => HitBubblePanel(x, _bubbleHits);
+
+    static Panel HitBubblePanel(double x, List<BubbleHit> hits)
+    {
+        Panel selected = Panel.None;
+        double closest = double.PositiveInfinity;
+        foreach (BubbleHit hit in hits)
+        {
+            if (x < hit.Left || x >= hit.Right) continue;
+            double distance = Math.Abs(x - (hit.Left + hit.Right) / 2);
+            if (distance >= closest) continue;
+            selected = hit.Panel;
+            closest = distance;
+        }
+        return selected;
     }
 
     void FitViews(double w, double h)
@@ -384,7 +621,8 @@ public partial class MainWindow
         foreach (FrameworkElement view in _views.Values)
         {
             if (view.Visibility != Visibility.Visible) continue;
-            FitView(view, Math.Clamp(Math.Min(w / view.Width, h / view.Height), MinViewScale, MaxViewScale), (h - view.Height) / 2);
+            double height = view.Height;
+            FitView(view, Math.Clamp(Math.Min(w / view.Width, h / height), MinViewScale, MaxViewScale), (h - height) / 2);
         }
     }
 
@@ -399,8 +637,10 @@ public partial class MainWindow
     {
         if (!_morphing || _grab == Grab.Pull) return;
         _morphing = false;
+        _clockRailTransition = false;
         _rootMenuMorphElapsed = RootMenuMorphSeconds;
         foreach (FrameworkElement view in _views.Values) FitView(view, 1, 0);
+        ResumeLyricFxPreviews();
         if (!_shadowDeferred) return;
         _shadowDeferred = false;
         if (_simplifiedAnimationEffects) return;

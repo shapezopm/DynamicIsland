@@ -51,10 +51,12 @@ public partial class MainWindow
     internal static string MiniClockText(DateTime now, MiniComponent parts)
     {
         var values = new List<string>(3);
-        if (parts.HasFlag(MiniComponent.Hours)) values.Add(now.ToString("HH", CultureInfo.InvariantCulture));
+        bool hours = parts.HasFlag(MiniComponent.Hours);
+        if (hours) values.Add(now.ToString(Settings.Clock24Hour ? "HH" : "h", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Minutes)) values.Add(now.ToString("mm", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Seconds)) values.Add(now.ToString("ss", CultureInfo.InvariantCulture));
-        return string.Join(":", values);
+        string clock = string.Join(":", values);
+        return hours && !Settings.Clock24Hour ? clock + now.ToString(" tt", CultureInfo.InvariantCulture) : clock;
     }
 
     void UpdateMiniIsland(DateTime now, WeatherService.Report? weather)

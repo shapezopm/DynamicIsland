@@ -3,22 +3,25 @@ using System.Runtime.InteropServices;
 
 namespace DynamicIsland;
 
-// Installed on the WPF thread, which owns the message pump. It handles only Space;
-// no text, other key contents or input history are retained.
+// Installed on the WPF thread. Only Space and the two Shift keys are tracked.
 internal sealed class SpacePlaybackHook : IDisposable
 {
     const int KeyboardLowLevel = 13, Space = 0x20;
+    const int LeftShift = 0xA0, RightShift = 0xA1;
     const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
     readonly Func<bool> _eligible;
     readonly Action _pressed;
+    readonly Action _shiftPressed;
+    readonly HashSet<int> _shiftKeysDown = [];
     readonly HookProc _callback;
     readonly SpacePlaybackGesture _gesture = new(Native.IsSpaceDown);
     IntPtr _hook;
 
-    public SpacePlaybackHook(Func<bool> eligible, Action pressed)
+    public SpacePlaybackHook(Func<bool> eligible, Action pressed, Action shiftPressed)
     {
         _eligible = eligible;
         _pressed = pressed;
+        _shiftPressed = shiftPressed;
         _callback = Handle;
         _hook = SetWindowsHookEx(KeyboardLowLevel, _callback, GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot register island Space handler.");
@@ -31,9 +34,15 @@ internal sealed class SpacePlaybackHook : IDisposable
         {
             try
             {
-                if (Marshal.ReadInt32(data) == Space)
+                int key = Marshal.ReadInt32(data);
+                bool down = kind is KeyDown or SysKeyDown;
+                if (key is LeftShift or RightShift)
                 {
-                    bool down = kind is KeyDown or SysKeyDown;
+                    if (!down) _shiftKeysDown.Remove(key);
+                    else if (_shiftKeysDown.Add(key) && _shiftKeysDown.Count == 1) _shiftPressed();
+                }
+                else if (key == Space)
+                {
                     var result = _gesture.Process(down, down && _eligible());
                     if (result != SpacePlaybackGesture.Result.Pass)
                     {

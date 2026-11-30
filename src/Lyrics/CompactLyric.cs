@@ -195,10 +195,12 @@ public sealed class CompactLyric : FrameworkElement
     {
         IsEntered = false;
         Text = text;
-        string shown = Fit(text, maxWidth);
+        bool wordless = Sweeps && text.Length > 0 && Lyric.IsWordless(text);
+        string shown = Fit(wordless ? "•  •  •" : text, maxWidth);
         FormattedText whole = Format(shown, brush);
         _size = new Size(whole.WidthIncludingTrailingWhitespace, whole.Height);
-        _change = shown.Any(letter => letter is >= FirstJoinedLetter and <= LastJoinedLetter) ? LyricChange.Smooth : change;
+        _change = wordless || shown.Any(letter => letter is >= FirstJoinedLetter and <= LastJoinedLetter)
+            ? LyricChange.Smooth : change;
 
         _sung = brush is SolidColorBrush solid ? solid.Color : Colors.White;
         _accent = LyricFxPaint.Accent(this);
@@ -231,7 +233,7 @@ public sealed class CompactLyric : FrameworkElement
         if (settling) { _shown = shown; UpdateMask(); }
         LyricFx effect = IsEntered && Sweeps ? TextEffect : LyricFx.Off;
         if (effect != LyricFx.Shimmer && (!animate || _progress >= 1)) effect = LyricFx.Off;
-        bool movingEffect = effect is LyricFx.Lift or LyricFx.Glow;
+        bool movingEffect = effect == LyricFx.Glow;
         // Перелив зависит от прогресса и сохраняет оттенок на паузе и после конца строки.
         if (movingEffect || effect == LyricFx.Shimmer && (settling || effect != _appliedEffect))
             RefreshEffects(Clock.Elapsed.TotalSeconds);

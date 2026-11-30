@@ -339,12 +339,12 @@ public partial class MainWindow
         WeatherDaysEdgeBottom.Color = EdgeFade(_weatherDaysOverflow - days);
     }
 
-    readonly List<(ScrollViewer Viewer, Spring Motion)> _weatherLists = [];
+    readonly List<(ScrollViewer Viewer, Spring Motion)> _smoothLists = [];
 
-    void EnableWeatherSmoothScroll(ScrollViewer viewer)
+    void EnableSmoothListScroll(ScrollViewer viewer, Action? onScroll = null)
     {
         var spring = new Spring(0, 260, 30);
-        _weatherLists.Add((viewer, spring));
+        _smoothLists.Add((viewer, spring));
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (!SystemParameters.ClientAreaAnimation) { viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta); e.Handled = true; return; }
@@ -357,7 +357,7 @@ public partial class MainWindow
         {
             if (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0)
                 spring.Snap(Math.Clamp(viewer.VerticalOffset, 0, viewer.ScrollableHeight));
-            if (ReferenceEquals(viewer, _addScroll)) ApplyAddEdges(viewer);
+            onScroll?.Invoke();
         };
     }
 
@@ -377,7 +377,7 @@ public partial class MainWindow
     {
         WireWeatherSwipe();
         WireWeatherKeyboard();
-        EnableWeatherSmoothScroll(WeatherCitiesScroll);
+        EnableSmoothListScroll(WeatherCitiesScroll);
         // Left presses use the shared click/drag recognizer; middle-button pans remain local.
         WeatherStrip.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) BeginWeatherPan(WeatherStrip, true, e); };
         WeatherDaysView.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) BeginWeatherPan(WeatherDaysView, false, e); };

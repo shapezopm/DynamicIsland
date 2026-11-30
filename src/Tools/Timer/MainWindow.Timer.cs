@@ -10,7 +10,6 @@ namespace DynamicIsland;
 
 public partial class MainWindow
 {
-    const int MaxMinutes = 99;
     const int UrgentSeconds = 10;
     const double BellPivotY = -8;
     const double PausedOpacity = 0.5;
@@ -24,10 +23,14 @@ public partial class MainWindow
     readonly ScaleTransform _ringPulse = new(1, 1), _bigTimerPulse = new(1, 1);
     bool _ringing, _urgent;
     bool _pauseIconShown = true;
-    int _setupMinutes = 25, _shownSeconds = -1;
+    int _setupDurationSeconds = 25 * 60, _shownSeconds = -1;
+    bool _timerEditingSeconds;
     int _timerWheelRemainder;
     TimeSpan _lastTimerWheel;
-    bool _bubbleHovered, _bubblePressed;
+    bool _bubbleHovered, _inlineClockHovered;
+    Border? _pressedBubble;
+    Panel _pressedBubblePanel;
+    Point _bubblePressPoint;
 
     void ApplyTimerTint()
     {
@@ -58,8 +61,13 @@ public partial class MainWindow
         SetUrgent(false);
     }
 
-    static string DescribeDuration(TimeSpan t) =>
-        t.TotalSeconds >= 60 ? (int)Math.Round(t.TotalMinutes) + " мин" : (int)t.TotalSeconds + " с";
+    static string DescribeDuration(TimeSpan t)
+    {
+        int minutes = (int)t.TotalMinutes;
+        if (minutes == 0) return t.Seconds + " с";
+        if (t.Seconds == 0) return minutes + " мин";
+        return $"{minutes} мин {t.Seconds} с";
+    }
 
     void SyncTimer()
     {
@@ -80,7 +88,7 @@ public partial class MainWindow
         TimeSpan left = _countdown.Remaining;
         if (left <= TimeSpan.Zero)
         {
-            OnTimerFinished();
+            if (!_ringing && !_pickingArea) OnTimerFinished();
             return;
         }
 
@@ -90,7 +98,10 @@ public partial class MainWindow
         int seconds = (int)Math.Ceiling(left.TotalSeconds);
         if (seconds == _shownSeconds) return;
         _shownSeconds = seconds;
-        TimerText.Text = BubbleText.Text = BigTimer.Text = MenuTimer.Text = $"{seconds / 60}:{seconds % 60:00}";
+        string text = $"{seconds / 60}:{seconds % 60:00}";
+        bool widthChanged = BubbleText.Text.Length != text.Length;
+        TimerText.Text = BubbleText.Text = BigTimer.Text = MenuTimer.Text = text;
+        if (widthChanged && Settings.ClockActivitiesInline) UpdateTargets();
 
         SetUrgent(seconds <= UrgentSeconds);
         if (_urgent && _countdown.IsRunning) PulseTimer();
@@ -146,47 +157,82 @@ public partial class MainWindow
         if (!_ringing) return;
         _ringing = false;
         _alarm.Stop();
+        FinishClockAlarmAlert();
         Body.StopFlashing();
         NoticeTurn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, Ms(160)));
         RootMove.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, Ms(160)));
     }
 
-    void ShowSetup(int minutes, bool animate = true)
+    void ShowSetup(int durationSeconds, bool animate = true)
     {
-        _setupMinutes = Math.Clamp(minutes, 1, MaxMinutes);
-        SetupText.Text = _setupMinutes + ":00";
-        int matchingSlot = _presets[_presetSlot] == _setupMinutes ? _presetSlot : Array.IndexOf(_presets, _setupMinutes);
-        TimerPresetSegments.Set(matchingSlot, animate);
-        for (int i = 0; i < TimerPresetRow.Children.Count; i++)
-        {
-            var preset = TimerPresetRow.Children[i];
-            RowList.SetSuppressHover(preset, i == matchingSlot);
-            AutomationProperties.SetItemStatus(preset, i == matchingSlot ? "Выбран" : "");
-        }
-        if (TimerPresetRow.IsMouseOver) TimerPresetRow.FollowPointer();
+        _setupDurationSeconds = Math.Clamp(durationSeconds, 1, Settings.MaxTimerSeconds);
+        int minutes = _setupDurationSeconds / 60;
+        int seconds = _setupDurationSeconds % 60;
+        TimerMinutesWheel.ShowValue(minutes, animate);
+        TimerSecondsWheel.ShowValue(seconds, animate);
+        int matchingSlot = seconds != 0 ? -1 : _presets[_presetSlot] == minutes ? _presetSlot : Array.IndexOf(_presets, minutes);
+        SetTimerPresetSelection(matchingSlot, animate);
     }
 
+    void SetTimerPresetSelection(int selected, bool animate)
+    {
+        int previous = _shownTimerPreset;
+        if (selected == previous) return;
+        _shownTimerPreset = selected;
+        SetClockChoiceButtons(TimerPresetRow, selected, "Выбран");
+        PositionClockChoice(TimerPresetRow, TimerPresetIndicator, TimerPresetMove, selected, animate && previous >= 0);
+
+        double from = TimerPresetIndicator.Opacity, to = selected >= 0 ? 1 : 0;
+        TimerPresetIndicator.Opacity = to;
+        TimerPresetIndicator.BeginAnimation(OpacityProperty, animate && SystemParameters.ClientAreaAnimation && from != to
+            ? new DoubleAnimation(from, to, Ms(150)) { FillBehavior = FillBehavior.Stop }
+            : null);
+    }
+
+    void TimerPresetRow_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        PositionClockChoice(TimerPresetRow, TimerPresetIndicator, TimerPresetMove, _shownTimerPreset, animate: false);
+
     int[] _presets = [5, 10, 15, 25, 45];
-    int _presetSlot;
+    int _presetSlot, _shownTimerPreset = -1;
 
     void InitTimerPresets()
     {
         _presets = Settings.TimerPresets;
         _presetSlot = Settings.TimerPresetSlot;
-        TimerPresetSegments.Labels = string.Join('|', _presets);
         for (int i = 0; i < TimerPresetRow.Children.Count; i++)
-            AutomationProperties.SetName(TimerPresetRow.Children[i], _presets[i] + " мин");
-        ShowSetup(Settings.TimerLastMinutes, animate: false);
+        {
+            var preset = (Button)TimerPresetRow.Children[i];
+            preset.Content = _presets[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+            AutomationProperties.SetName(preset, _presets[i] + " мин");
+        }
+        TimerMinutesWheel.StepRequested += delta => ChangeSetup(-delta);
+        TimerSecondsWheel.StepRequested += delta => ChangeSetup(-delta);
+        TimerUnit_Picked(TimerMinutesWheel, EventArgs.Empty);
+        ShowSetup(Settings.TimerLastSeconds, animate: false);
     }
 
     void SelectPreset(int slot)
     {
         _presetSlot = slot;
         Settings.TimerPresetSlot = slot;
-        ShowSetup(_presets[slot]);
+        ShowSetup(_presets[slot] * 60);
     }
 
-    void ChangeSetup(int delta) => ShowSetup(_setupMinutes + delta);
+    void TimerUnit_Picked(object? sender, EventArgs e)
+    {
+        if (sender is not ClockWheel wheel) return;
+        bool seconds = wheel == TimerSecondsWheel;
+        if (_timerEditingSeconds == seconds) return;
+        _timerWheelRemainder = 0;
+        _timerEditingSeconds = seconds;
+        PositionClockUnit(TimerTimeUnits, wheel, TimerUnitIndicator, TimerUnitMove, animate: true);
+    }
+
+    void TimerTimeUnits_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        PositionClockUnit(TimerTimeUnits, _timerEditingSeconds ? TimerSecondsWheel : TimerMinutesWheel,
+            TimerUnitIndicator, TimerUnitMove, animate: false);
+
+    void ChangeSetup(int delta) => ShowSetup(_setupDurationSeconds + delta * (_timerEditingSeconds ? 1 : 60));
 
     void AdjustTimerWheel(int delta)
     {
@@ -195,12 +241,17 @@ public partial class MainWindow
             || Math.Sign(delta) != Math.Sign(_timerWheelRemainder)) _timerWheelRemainder = 0;
         _lastTimerWheel = now;
         _timerWheelRemainder += delta;
-        int minutes = _timerWheelRemainder / WheelDelta;
+        int steps = _timerWheelRemainder / WheelDelta;
         _timerWheelRemainder %= WheelDelta;
-        if (minutes != 0) ChangeSetup(minutes);
+        if (steps != 0) ChangeSetup(steps);
     }
 
-    void TimerRow_Click(object sender, RoutedEventArgs e) => ShowPanel(_countdown.IsActive ? Panel.Timer : Panel.TimerSet);
+    void TimerRow_Click(object sender, RoutedEventArgs e) => ShowPanel(Settings.LastClockTab switch
+    {
+        0 => Panel.ClockAlarm,
+        2 => Panel.ClockStopwatch,
+        _ => _countdown.IsActive ? Panel.Timer : Panel.TimerSet,
+    });
 
     void TimerLess_Click(object sender, RoutedEventArgs e) => ChangeSetup(-1);
 
@@ -235,7 +286,11 @@ public partial class MainWindow
             new DoubleAnimation(shine.Opacity, opacity, duration) { EasingFunction = ease });
     }
 
-    void TimerStart_Click(object sender, RoutedEventArgs e) { Settings.TimerLastMinutes = _setupMinutes; StartTimer(TimeSpan.FromMinutes(_setupMinutes)); }
+    void TimerStart_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.TimerLastSeconds = _setupDurationSeconds;
+        StartTimer(TimeSpan.FromSeconds(_setupDurationSeconds));
+    }
 
     void TimerToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -250,57 +305,74 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    Panel BubblePanelAt(double x)
-    {
-        var parts = new List<(double Width, Panel Panel)>();
-        if (_bubbleRecord.Target > 0) parts.Add((RecordBubbleWidth, Panel.Record));
-        if (_bubbleTimer.Target > 0) parts.Add((TimerBubbleWidth, Panel.Timer));
-        if (_bubbleShelf.Target > 0)
-        {
-            if (ShowSeparateWeather && ShowShelfCount)
-            {
-                double boundary = BubbleWeather.DesiredSize.Width + ShelfBubblePadding - BubbleWeather.Margin.Right / 2;
-                parts.Add((boundary + BubbleOverlap / 2, Panel.Weather));
-                parts.Add((Math.Max(0, _shelfBubbleWidth.Value - boundary + BubbleOverlap / 2), Panel.Shelf));
-            }
-            else parts.Add((_shelfBubbleWidth.Value, ShowSeparateWeather ? Panel.Weather : Panel.Shelf));
-        }
-        double end = 0;
-        foreach ((double width, Panel panel) in parts.SkipLast(1))
-        {
-            end += width - BubbleOverlap;
-            if (x < end + BubbleOverlap / 2) return panel;
-        }
-        return parts.Count > 0 ? parts[^1].Panel : Panel.None;
-    }
-
     void Bubble_MouseEnter(object sender, MouseEventArgs e)
     {
-        _bubbleHovered = true;
+        if (sender == InlineClockRail) _inlineClockHovered = true;
+        else _bubbleHovered = true;
         UpdateTargets();
     }
 
     void Bubble_MouseLeave(object sender, MouseEventArgs e)
     {
-        _bubbleHovered = _bubblePressed = false;
+        if (sender == InlineClockRail) _inlineClockHovered = false;
+        else _bubbleHovered = false;
+        if (sender == _pressedBubble && _pressedBubble is { IsMouseCaptured: false })
+            _pressedBubble = null;
         UpdateTargets();
     }
 
     void Bubble_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        var rail = (Border)sender;
         e.Handled = true;
-        _bubblePressed = true;
+        Panel panel = BubblePointerPanel(rail, e);
+        if (panel == Panel.None) return;
+
+        _pressedBubble = rail;
+        _pressedBubblePanel = panel;
+        _bubblePressPoint = rail.PointToScreen(e.GetPosition(rail));
+        rail.CaptureMouse();
         UpdateTargets();
     }
 
     void Bubble_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_bubblePressed) return;
+        if (sender is not Border rail || _pressedBubble != rail) return;
         e.Handled = true;
-        _bubblePressed = false;
-        SelectPanel(BubblePanelAt(e.GetPosition(Bubble).X));
+        Panel panel = _pressedBubblePanel;
+        Vector moved = rail.PointToScreen(e.GetPosition(rail)) - _bubblePressPoint;
+        DpiScale dpi = VisualTreeHelper.GetDpi(rail);
+        bool click = Math.Max(Math.Abs(moved.X) / dpi.DpiScaleX, Math.Abs(moved.Y) / dpi.DpiScaleY) <= DragThreshold
+            || BubblePointerPanel(rail, e) == panel;
+        _pressedBubble = null;
+        if (rail.IsMouseCaptured) rail.ReleaseMouseCapture();
+        if (!click)
+        {
+            UpdateTargets();
+            return;
+        }
+        if (panel == Panel.Timer && !_countdown.IsActive) panel = Panel.TimerSet;
+        SelectPanel(panel);
         UpdateView();
         UpdateTargets();
         _collapseTimeout.Start(LongCollapseDelay);
+    }
+
+    void Bubble_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (sender != _pressedBubble) return;
+        _pressedBubble = null;
+        UpdateTargets();
+    }
+
+    Panel BubblePointerPanel(Border rail, MouseEventArgs e)
+    {
+        Point at = e.GetPosition(rail);
+        if (!new Rect(rail.RenderSize).Contains(at)) return Panel.None;
+
+        double width = rail.RenderSize.Width - rail.Padding.Left - rail.Padding.Right;
+        if (width <= 0) return Panel.None;
+        double x = Math.Clamp(at.X - rail.Padding.Left, 0, Math.BitDecrement(width));
+        return rail == InlineClockRail ? InlineClockPanelAt(x) : BubblePanelAt(x);
     }
 }

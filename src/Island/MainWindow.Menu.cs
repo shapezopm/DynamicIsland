@@ -16,10 +16,8 @@ public partial class MainWindow
     const int LargestScale = 130, ScaleStep = 5;
     const int LargestGap = 24, GapStep = 2;
 
-    const int FirstSourceRow = 1;
+    const int OptimalLyricSources = 0, AllLyricSources = 1;
     const int PointerLyricOff = 0, FirstPointerLyricShape = 1;
-
-    static readonly string[] SourceNames = ["LRCLIB", "Deezer", "NetEase", "QQ Music", "Kugou", "Paxsenix", "Genius", "YouTube Music"];
 
     Border? _openLookTiles;
     readonly Spring _lookScroll = new(0, 260, 30);
@@ -82,16 +80,15 @@ public partial class MainWindow
 
 
 
-    void Source_Click(object sender, RoutedEventArgs e)
+    void LyricSourceMode_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton { Tag: LyricSource picked }) return;
-        LyricSource left = Settings.LyricSources ^ picked;
-        if (left != 0)
-        {
-            Settings.LyricSources = left;
-            TrackLyrics();
-        }
+        LyricSource selected = LyricSourceSegments.PickUnderPointer() == AllLyricSources
+            ? LyricSource.All : LyricSource.Default;
+        if (Settings.LyricSources == selected) return;
+
+        Settings.LyricSources = selected;
         UpdateSwitches(true);
+        TrackLyrics();
     }
 
     void LyricEffects_Click(object sender, RoutedEventArgs e)
@@ -152,6 +149,12 @@ public partial class MainWindow
         LyricEffectsSwitch.Set(Settings.LyricEffects, animate);
         RefreshLyricFxPage();
         UnsyncedLyricsSwitch.Set(Settings.UnsyncedLyrics, animate);
+        LyricSourceSegments.Set(Settings.LyricSources switch
+        {
+            LyricSource.Default => OptimalLyricSources,
+            LyricSource.All => AllLyricSources,
+            _ => -1,
+        }, animate);
         PointerLyricSegments.Set(Settings.PointerLyric ? FirstPointerLyricShape + (int)Settings.PointerLyricShape : PointerLyricOff, animate);
         LyricPartingSwitch.Set(Settings.LyricParting, animate);
         RimSwitch.Set(Settings.Rim, animate);
@@ -164,9 +167,6 @@ public partial class MainWindow
         MenuView.Height = Math.Ceiling(MenuRows.DesiredSize.Height);
         FullscreenSwitch.Set(Settings.HideFullscreen, animate);
         AutostartSwitch.Set(Autostart.Enabled, animate);
-
-        foreach (ToggleButton chip in SourceChips.Children)
-            chip.IsChecked = chip.Tag is LyricSource source && Settings.LyricSources.HasFlag(source);
     }
 
     async void Update_Click(object sender, RoutedEventArgs e)
@@ -200,7 +200,7 @@ public partial class MainWindow
             Updater.Stage.Failed => "не получилось",
             _ => found ? "вместо " + Updater.CurrentVersion : "",
         };
-        string notes = _updater.LatestVersion == version ? _updater.Notes : "";
+        string notes = ReleaseNotes.Read(version);
         UpdateNotes.SetVisible(notes.Length > 0);
         if (UpdateNotesText.Text != notes) _updateNotesScroll.Snap(0);
         UpdateNotesText.Text = notes;
@@ -408,10 +408,23 @@ public partial class MainWindow
         SlideSettingsTiles(tiles, chevron, height, () => tiles == _openLookTiles);
     }
 
-    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen, Action? onClosed = null)
+    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen, Action? onOpened = null)
     {
         bool open = isOpen();
         if (!open && tiles.Visibility != Visibility.Visible) return;
+
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            tiles.BeginAnimation(HeightProperty, null);
+            tiles.Child.BeginAnimation(OpacityProperty, null);
+            chevron.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, null);
+            tiles.Height = open ? height : 0;
+            tiles.Child.Opacity = open ? 1 : 0;
+            ((RotateTransform)chevron.RenderTransform).Angle = open ? 90 : 0;
+            tiles.SetVisible(open);
+            if (open) onOpened?.Invoke();
+            return;
+        }
 
         tiles.Visibility = Visibility.Visible;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -421,7 +434,11 @@ public partial class MainWindow
             {
                 if (isOpen() || tiles.Height > 0) return;
                 tiles.Visibility = Visibility.Collapsed;
-                onClosed?.Invoke();
+            };
+        else if (onOpened is not null)
+            slide.Completed += (_, _) =>
+            {
+                if (isOpen()) onOpened();
             };
         tiles.BeginAnimation(HeightProperty, slide);
         tiles.Child.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, Ms(open ? 260 : 160)));

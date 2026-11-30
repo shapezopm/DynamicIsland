@@ -166,7 +166,7 @@ public partial class MainWindow
         mask.GradientStops.Add(_addEdgeBottom = new GradientStop(Colors.Black, 1));
         scroll.OpacityMask = mask;
         ApplyIslandScrollBar(scroll);
-        EnableWeatherSmoothScroll(scroll);
+        EnableSmoothListScroll(scroll, () => ApplyAddEdges(scroll));
         _addPage.Children.Add(scroll);
         WeatherView.Children.Add(_addPage);
     }

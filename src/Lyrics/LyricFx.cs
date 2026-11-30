@@ -4,9 +4,8 @@ namespace DynamicIsland;
 enum LyricFx
 {
     Off,
-    Lift,
-    Glow,
-    Shimmer,
+    Glow = 2,
+    Shimmer = 3,
 }
 
 // Смещение в пикселях (X, Y), доля перелива (0..1), свечение (0..1). Искра больше не используется, поля оставлены нулевыми.
@@ -20,12 +19,8 @@ readonly record struct LyricFxLetter(double Front, double Center, double Span, d
 // Настроек у эффектов нет: интенсивность и плавность заданы здесь, по одному варианту.
 static class LyricFxPlan
 {
-    public const int StyleCount = 4;
-
-    static readonly string[] StyleNames = ["Выкл", "Нежный подъём", "Свечение и подъём", "Перелив оттенком"];
-
     // Амплитуды в пикселях при интенсивности 1.
-    const double LiftPixels = 1.2, GlowLiftPixels = 2.8;
+    const double GlowLiftPixels = 2.8;
     const double EdgeMinimum = 0.08, EdgeMaximum = 0.5, SpanMaximum = 0.7, SpanMinimum = 0.01;
 
     // Ширина мягкого перехода цвета у перелива, доля строки: около 2–3 букв на длинной строке.
@@ -35,8 +30,6 @@ static class LyricFxPlan
     const double GlowTailLetters = 1.5;
     // Ширина плавного гашения хвоста у конца строки, доля строки.
     const double GlowEndFade = 0.05;
-
-    public static string StyleName(int style) => StyleNames[Math.Clamp(style, 0, StyleCount - 1)];
 
     // Интенсивность: множитель амплитуд. Для всех эффектов штатная (1).
     public static double StrengthScale(int strength) => Math.Clamp(strength, 0, 2) switch
@@ -73,7 +66,6 @@ static class LyricFxPlan
 
         return fx switch
         {
-            LyricFx.Lift => new(0, -LiftPixels * scale * env, 0, 0, 0, 0),
             LyricFx.Glow => new(0, -GlowLiftPixels * scale * env, 0, GlowTail(letter), 0, 0),
             // Перелив: буква плавно переходит в цвет полосы трека, когда фронт заливки проходит её центр.
             LyricFx.Shimmer => new(0, 0, Tint(letter), 0, 0, 0),

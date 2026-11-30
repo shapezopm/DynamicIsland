@@ -39,7 +39,6 @@ public partial class MainWindow
     (string Title, string Artist, string Album, string Source) _lastTrack;
     DateTime _lastPlayedAt = DateTime.MinValue;
     bool _shownPlaying;
-    int _skipDirection = 1;
     double _skipAt = -SkipMemorySeconds;
     double _sourceSwitchedAt = -SkipMemorySeconds;
     string _source = "", _sourceName = "";
@@ -102,8 +101,7 @@ public partial class MainWindow
     {
         if (ReferenceEquals(_cover, _media.Art)) return;
         _cover = _media.Art;
-        int heading = _clock.Elapsed.TotalSeconds - _skipAt < SkipMemorySeconds ? _skipDirection : 1;
-        Art.Show(_cover, heading, immediate: _cover is null);
+        Art.Show(_cover);
         SyncAccent();
     }
 
@@ -124,24 +122,21 @@ public partial class MainWindow
         enter.AnimateBlur(IconBlur, 0, Ms(240));
     }
 
-    void RememberSkip(int direction)
-    {
-        _skipDirection = direction;
-        _skipAt = _clock.Elapsed.TotalSeconds;
-    }
+    void RememberSkip() => _skipAt = _clock.Elapsed.TotalSeconds;
 
     void SwitchSource(int direction)
     {
         double now = _clock.Elapsed.TotalSeconds;
         if (now - _sourceSwitchedAt < SourceSwitchCooldown || !_media.SwitchSession(direction)) return;
         _sourceSwitchedAt = now;
-        RememberSkip(direction);
+        RememberSkip();
     }
 
     void SyncRim()
     {
         bool music = _media.HasTrack && (_cover != null || Settings.Accent != null) && (IsMediaActive || _view == View.MediaBig);
-        Color? tint = Settings.Rim && music ? AccentColor : null;
+        bool obs = _view is View.Record or View.RecordSet or View.RecordBig;
+        Color? tint = Settings.Rim && (music || obs) ? AccentColor : null;
         if (tint == _rimColor) return;
         _rimColor = tint;
         Body.Tint(tint, TintTime);
@@ -260,10 +255,10 @@ public partial class MainWindow
         return true;
     }
 
-    void AimCoverAtWholePixels(MediaSpot rest, double restWidth)
+    void AimCoverAtWholePixels(MediaSpot rest, double restWidth, double inlineWidth)
     {
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
-        double left = (HostWidth - restWidth) / 2 + rest.CoverLeft;
+        double left = (HostWidth - restWidth - inlineWidth) / 2 + rest.CoverLeft;
         _coverSnapX.Target = Math.Round(left * dpi) / dpi - left;
         _coverSnapY.Target = Math.Round(rest.CoverTop * dpi) / dpi - rest.CoverTop;
     }
@@ -287,14 +282,14 @@ public partial class MainWindow
 
     void Prev_Click(object sender, RoutedEventArgs e)
     {
-        RememberSkip(-1);
+        RememberSkip();
         PrevIcon.Play();
         _media.Previous();
     }
 
     void Next_Click(object sender, RoutedEventArgs e)
     {
-        RememberSkip(1);
+        RememberSkip();
         NextIcon.Play();
         _media.Next();
     }

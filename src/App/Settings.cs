@@ -225,15 +225,17 @@ static partial class Settings
         set => Write("TextEffectV2", (int)(_textEffect = value));
     }
 
-    // Текущий ключ хранит номера LyricFx. Если его ещё нет, переносим старый TextEffect:
-    // 1 — подъём, 4 — перелив, 7 — свечение; остальные стили удалены и становятся выключено.
     static LyricFx ReadTextEffect()
     {
         int saved = Read("TextEffectV2", -1);
-        if (saved >= 0) return (LyricFx)Math.Clamp(saved, 0, (int)LyricFx.Shimmer);
+        if (saved >= 0)
+        {
+            LyricFx effect = (LyricFx)saved;
+            return effect is LyricFx.Glow or LyricFx.Shimmer ? effect : LyricFx.Off;
+        }
+
         return Read(nameof(TextEffect), 0) switch
         {
-            1 => LyricFx.Lift,
             4 => LyricFx.Shimmer,
             7 => LyricFx.Glow,
             _ => LyricFx.Off,
@@ -339,6 +341,56 @@ static partial class Settings
     internal static LyricSource Known(LyricSource sources) => (sources & LyricSource.All) == 0 ? LyricSource.Default : sources & LyricSource.All;
 
 
+    static int _clockActivityPlacement = Math.Clamp(Read(nameof(ClockActivityPlacement),
+        ReadSwitch("ClockThreeBelow", false) ? 1 : 2), 0, 2);
+    static bool _clockActivitiesInline = ReadSwitch(nameof(ClockActivitiesInline), false);
+    static bool _clockShowPausedStopwatch = ReadSwitch(nameof(ClockShowPausedStopwatch));
+    static bool _clock24Hour = ReadSwitch(nameof(Clock24Hour));
+    static bool _clockWakeAlarm = ReadSwitch(nameof(ClockWakeAlarm), false);
+    static bool _clockAlarmFadeIn = ReadSwitch(nameof(ClockAlarmFadeIn), false);
+    static bool _clockAlarmNotice = ReadSwitch(nameof(ClockAlarmNotice), false);
+    static int _clockSnoozeMinutes = Math.Clamp(Read(nameof(ClockSnoozeMinutes), 5), 0, 30);
+    static int _clockSnoozeLimit = Math.Clamp(Read(nameof(ClockSnoozeLimit), 3), 0, 10);
+    static int _clockAlarmSpaceAction = Math.Clamp(Read(nameof(ClockAlarmSpaceAction), 0), 0, 2);
+
+    public static bool ClockActivitiesInline
+    {
+        get => _clockActivitiesInline;
+        set => Write(nameof(ClockActivitiesInline), _clockActivitiesInline = value);
+    }
+
+    public static int ClockActivityPlacement
+    {
+        get => _clockActivityPlacement;
+        set => Write(nameof(ClockActivityPlacement), _clockActivityPlacement = value);
+    }
+
+    public static bool Clock24Hour { get => _clock24Hour; set => Write(nameof(Clock24Hour), _clock24Hour = value); }
+    public static bool ClockWakeAlarm { get => _clockWakeAlarm; set => Write(nameof(ClockWakeAlarm), _clockWakeAlarm = value); }
+    public static bool ClockAlarmFadeIn { get => _clockAlarmFadeIn; set => Write(nameof(ClockAlarmFadeIn), _clockAlarmFadeIn = value); }
+    public static bool ClockAlarmNotice { get => _clockAlarmNotice; set => Write(nameof(ClockAlarmNotice), _clockAlarmNotice = value); }
+    public static int ClockSnoozeMinutes { get => _clockSnoozeMinutes; set => Write(nameof(ClockSnoozeMinutes), _clockSnoozeMinutes = value); }
+    public static int ClockSnoozeLimit { get => _clockSnoozeLimit; set => Write(nameof(ClockSnoozeLimit), _clockSnoozeLimit = value); }
+    public static int ClockAlarmSpaceAction { get => _clockAlarmSpaceAction; set => Write(nameof(ClockAlarmSpaceAction), _clockAlarmSpaceAction = value); }
+
+    public static bool ClockShowPausedStopwatch
+    {
+        get => _clockShowPausedStopwatch;
+        set => Write(nameof(ClockShowPausedStopwatch), _clockShowPausedStopwatch = value);
+    }
+
+    public static int LastClockTab
+    {
+        get => Math.Clamp(Read(nameof(LastClockTab), 1), 0, 2);
+        set => Write(nameof(LastClockTab), value);
+    }
+
+    public static string ClockAlarms
+    {
+        get => Read(nameof(ClockAlarms), "[]");
+        set => Write(nameof(ClockAlarms), value, RegistryValueKind.String);
+    }
+
     public static int[] TimerPresets
     {
         get => ParsePresets(Read("TimerPresets", "5,10,15,25,45"));
@@ -351,10 +403,12 @@ static partial class Settings
         set => Write("TimerPresetSlot", Math.Clamp(value, 0, 4));
     }
 
-    public static int TimerLastMinutes
+    internal const int MaxTimerSeconds = 99 * 60 + 59;
+
+    public static int TimerLastSeconds
     {
-        get => Math.Clamp(Read("TimerLastMinutes", 25), 1, 99);
-        set => Write("TimerLastMinutes", Math.Clamp(value, 1, 99));
+        get => Math.Clamp(Read(nameof(TimerLastSeconds), Math.Clamp(Read("TimerLastMinutes", 25), 1, 99) * 60), 1, MaxTimerSeconds);
+        set => Write(nameof(TimerLastSeconds), Math.Clamp(value, 1, MaxTimerSeconds));
     }
 
     static int[] ParsePresets(string text)

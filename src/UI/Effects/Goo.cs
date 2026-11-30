@@ -23,8 +23,9 @@ public sealed class Goo : FrameworkElement
     readonly Light _flash = new();
     readonly Pen _edge;
 
-    Rect _pill = Rect.Empty, _bubble = Rect.Empty, _oppositeBubble = Rect.Empty;
-    double _radius;
+    Rect _pill = Rect.Empty, _bubble = Rect.Empty, _oppositeBubble = Rect.Empty, _clockRail = Rect.Empty;
+    double _radius, _bubbleOpacity = 1, _clockRailOpacity = 1;
+    bool _bubbleDetached;
     bool _flashing;
 
     public Goo() => _edge = new Pen(_rim, 2 * RimWidth) { LineJoin = PenLineJoin.Round };
@@ -39,6 +40,7 @@ public sealed class Goo : FrameworkElement
 
     public (Rect Box, double Radius) BubbleInside => Inside(_bubble, _bubble.Height / 2);
     public (Rect Box, double Radius) OppositeBubbleInside => Inside(_oppositeBubble, _oppositeBubble.Height / 2);
+    public (Rect Box, double Radius) ClockRailInside => Inside(_clockRail, _clockRail.Height / 2);
 
     public void Thin(bool glass, Duration time, Action thinned)
     {
@@ -73,13 +75,20 @@ public sealed class Goo : FrameworkElement
         InvalidateVisual();
     }
 
-    public void SetShape(Rect pill, double radius, Rect bubble, Rect oppositeBubble)
+    public void SetShape(Rect pill, double radius, Rect bubble, Rect oppositeBubble, double bubbleOpacity, bool bubbleDetached,
+        Rect clockRail, double clockRailOpacity)
     {
-        if (pill == _pill && radius == _radius && bubble == _bubble && oppositeBubble == _oppositeBubble) return;
+        if (pill == _pill && radius == _radius && bubble == _bubble && oppositeBubble == _oppositeBubble
+            && bubbleOpacity == _bubbleOpacity && bubbleDetached == _bubbleDetached
+            && clockRail == _clockRail && clockRailOpacity == _clockRailOpacity) return;
         _pill = pill;
         _radius = radius;
         _bubble = bubble;
         _oppositeBubble = oppositeBubble;
+        _bubbleOpacity = bubbleOpacity;
+        _bubbleDetached = bubbleDetached;
+        _clockRail = clockRail;
+        _clockRailOpacity = clockRailOpacity;
         InvalidateVisual();
     }
 
@@ -87,9 +96,19 @@ public sealed class Goo : FrameworkElement
     {
         if (_pill.IsEmpty) return;
         Geometry body = Outline(_pill, _radius);
-        body = AddBubble(dc, body, _bubble);
+        DrawDetachedBubble(dc, _clockRail, _clockRailOpacity);
+        if (_bubbleDetached) DrawDetachedBubble(dc, _bubble, _bubbleOpacity);
+        else body = AddBubble(dc, body, _bubble);
         body = AddBubble(dc, body, _oppositeBubble);
         DrawBody(dc, body);
+    }
+
+    void DrawDetachedBubble(DrawingContext dc, Rect box, double opacity)
+    {
+        if (box.IsEmpty) return;
+        dc.PushOpacity(opacity);
+        DrawBody(dc, Outline(box, box.Height / 2));
+        dc.Pop();
     }
 
     Geometry AddBubble(DrawingContext dc, Geometry body, Rect box)

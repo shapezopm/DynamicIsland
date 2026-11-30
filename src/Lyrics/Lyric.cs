@@ -168,7 +168,7 @@ public sealed class Lyric : FrameworkElement
     public bool Part(Point? pointer, double dt, bool animate)
     {
         // Перелив перерисовывается по прогрессу. Кадры нужны только для движущихся эффектов.
-        bool living = animate && TextEffect is (LyricFx.Lift or LyricFx.Glow) && !_wordless && _active;
+        bool living = animate && TextEffect == LyricFx.Glow && !_wordless && _active;
         if (_parting == null)
         {
             if (pointer is { } at && at.Y >= -PartingPointerMargin && at.Y <= ActualHeight + PartingPointerMargin

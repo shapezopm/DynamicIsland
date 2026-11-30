@@ -33,7 +33,7 @@ public partial class MainWindow
 
     void Notify(Glyph icon, SolidColorBrush tint, string title, string text, double seconds = NoticeSeconds, bool force = false, Glyph? from = null, bool warn = false,
         Action? open = null, string? key = null, Func<bool>? isRelevant = null, Geometry? mark = null,
-        string? avatar = null, ImageSource? logo = null)
+        string? avatar = null, ImageSource? logo = null, string? actionLabel = null)
     {
         EnqueueNotification(View.Notice, seconds, () =>
         {
@@ -46,7 +46,11 @@ public partial class MainWindow
             NoticeLogo.SetVisible(logo != null);
             NoticeLogo.Source = logo;
             bool markAfterName = avatar != null && mark != null;
-            NoticeTitle.MaxWidth = markAfterName ? 216 : 234;
+            bool showAction = open != null && actionLabel != null;
+            NoticeAction.SetVisible(showAction);
+            NoticeAction.Content = actionLabel;
+            NoticeCopy.Margin = new Thickness(64, 0, showAction ? 100 : 22, 0);
+            NoticeTitle.MaxWidth = (markAfterName ? 216 : 234) - (showAction ? 78 : 0);
             NoticeTitleMark.SetVisible(markAfterName);
             NoticeTitleMark.Data = markAfterName ? mark : null;
             NoticeTitleMark.Fill = tint;
@@ -61,6 +65,12 @@ public partial class MainWindow
             _noticeOpen = open;
             AnimateNoticeIcon(icon, from, warn);
         }, key ?? $"notice:{title}\n{text}", isRelevant, force);
+    }
+
+    void NoticeAction_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_view == View.Notice) ToggleOpen();
     }
 
     void AnimateNoticeIcon(Glyph icon, Glyph? from, bool warn)

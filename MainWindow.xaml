@@ -2,10 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DynamicIsland"
-        Title="Dynamic Island" Width="680" Height="622"
+        Title="Dynamic Island" Width="900" Height="622"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ShowInTaskbar="False" ShowActivated="False" Topmost="True" ResizeMode="NoResize"
-        Focusable="False" UseLayoutRounding="True"
+        Focusable="False" UseLayoutRounding="True" ContextMenuOpening="Window_ContextMenuOpening"
         FontFamily="./Fonts/#SF Pro Text, SF Pro Text, Segoe UI Variable Display, Segoe UI" Foreground="White">
 
     <Window.Resources>
@@ -250,7 +250,12 @@
             </Setter>
         </Style>
 
-        <Style x:Key="MaterialInput" TargetType="TextBox">
+        <Style TargetType="TextBox">
+            <Setter Property="ContextMenu" Value="{x:Null}"/>
+            <Setter Property="ContextMenuService.IsEnabled" Value="False"/>
+        </Style>
+
+        <Style x:Key="MaterialInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="CaretBrush" Value="White"/>
             <Setter Property="SelectionBrush" Value="White"/>
@@ -278,7 +283,7 @@
             </Setter>
         </Style>
 
-        <Style x:Key="DiagnosticsBox" TargetType="TextBox">
+        <Style x:Key="DiagnosticsBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="CaretBrush" Value="White"/>
             <Setter Property="SelectionBrush" Value="White"/>
@@ -300,7 +305,7 @@
             </Setter>
         </Style>
 
-        <Style x:Key="IslandTextBox" TargetType="TextBox">
+        <Style x:Key="IslandTextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="CaretBrush" Value="White"/>
             <Setter Property="SelectionBrush" Value="White"/>
@@ -571,82 +576,131 @@
             </Setter>
         </Style>
 
-    <Style x:Key="SourceChip" TargetType="ToggleButton">
-            <Setter Property="Focusable" Value="False"/>
+        <Style x:Key="EqualizerTile" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Margin" Value="3"/>
-            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{StaticResource Dim}"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Grid>
-                            <Border CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ChipCorners}}" Background="White" Opacity="0.08"/>
-                            <Border x:Name="Lit" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ChipCorners}}" Background="{StaticResource Green}" Opacity="0"/>
-                            <Border x:Name="Shine" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ChipCorners}}" Background="White" Opacity="0"/>
-                            <Border x:Name="Press" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ChipCorners}}" Background="White" Opacity="0"/>
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="Transparent">
+                            <StackPanel VerticalAlignment="Center">
+                                <Grid Width="100" Height="28">
+                                    <Border x:Name="Preview" Background="#E609090B" CornerRadius="8"/>
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Border x:Name="Outline" BorderBrush="White" BorderThickness="1" CornerRadius="8"
+                                            Opacity="0" IsHitTestVisible="False"/>
+                                </Grid>
+                                <TextBlock Text="{TemplateBinding Tag}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                            </StackPanel>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Preview" Property="Background" Value="#FF18181B"/>
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter Property="Foreground" Value="White"/>
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Lit" Storyboard.TargetProperty="Opacity" To="0.3" Duration="0:0:0.15"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Lit" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.25"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Shine" Storyboard.TargetProperty="Opacity" To="0.1" Duration="0:0:0.12"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Shine" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.3"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="Outline" Property="Opacity" Value="0.8"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="Opacity" To="0.13" Duration="0:0:0.08"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.3"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="Outline" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="PreviewTile" TargetType="RadioButton" BasedOn="{StaticResource Tile}">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <Border Background="Black" CornerRadius="8">
+                            <ContentPresenter Content="{Binding}"/>
+                        </Border>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ClockAlarmSwitch" TargetType="ToggleButton">
+            <Setter Property="Width" Value="44"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="AlarmNameInput" TargetType="TextBox" BasedOn="{StaticResource MaterialInput}">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="#0BFFFFFF"/>
+            <Setter Property="BorderBrush" Value="#20FFFFFF"/>
+        </Style>
+
+        <Style x:Key="ClockPage" TargetType="Grid">
+            <Setter Property="Width" Value="300"/>
+            <Setter Property="Height" Value="244"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+
+        <Style x:Key="ClockChoicePlate" TargetType="Border">
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="Padding" Value="3"/>
+            <Setter Property="CornerRadius" Value="15"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#25FFFFFF"/>
+            <Setter Property="Background" Value="#13FFFFFF"/>
+        </Style>
+
+        <Style x:Key="ClockChoiceIndicator" TargetType="Border">
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Background" Value="#24FF9F0A"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+        </Style>
+
+        <Style x:Key="ClockUnitLine" TargetType="Border">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="2"/>
+            <Setter Property="Margin" Value="0,0,0,3"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Bottom"/>
+            <Setter Property="CornerRadius" Value="1"/>
+            <Setter Property="Background" Value="{StaticResource Orange}"/>
+            <Setter Property="Opacity" Value="0.65"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+        </Style>
+
+        <Style x:Key="ClockChoiceButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="10">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
     </Window.Resources>
 
     <Grid x:Name="Root" Width="620" Height="592" Opacity="0"
           HorizontalAlignment="Center" VerticalAlignment="Top" RenderTransformOrigin="0.5,0"
+          PreviewMouseDown="Root_PreviewMouseDown" PreviewMouseUp="Root_PreviewMouseUp"
           MouseLeftButtonDown="Root_MouseLeftButtonDown" MouseLeftButtonUp="Root_MouseLeftButtonUp"
           MouseMove="Root_MouseMove"
           MouseRightButtonUp="Root_MouseRightButtonUp" MouseUp="Root_MouseUp" MouseWheel="Root_MouseWheel"
@@ -661,7 +715,7 @@
 
         <Grid x:Name="Island" RenderTransformOrigin="0.5,0"
               MouseEnter="Island_MouseEnter" MouseLeave="Island_MouseLeave"
-              LostMouseCapture="Island_LostMouseCapture">
+              LostMouseCapture="GrabSurface_LostMouseCapture">
             <Grid.RenderTransform>
                 <TransformGroup>
                     <ScaleTransform x:Name="IslandScale"/>
@@ -714,10 +768,27 @@
                 </Grid>
 
                 <Grid x:Name="TimerView" Width="132" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <local:Ring x:Name="TimerRing" Width="18" Height="18"
-                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,0,0"/>
-                    <local:Digits x:Name="TimerText" Text="25:00" FontSize="13.5" FontWeight="SemiBold"
-                                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Ring x:Name="TimerRing" Width="18" Height="18" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="TimerText" Text="25:00" FontSize="13.5" FontWeight="SemiBold"
+                                      VerticalAlignment="Center" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid x:Name="AlarmCompactView" Width="132" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Icon Kind="Bell" Fill="{StaticResource Orange}" Width="16" Height="16" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="AlarmCompactText" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Orange}"
+                                      VerticalAlignment="Center" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid x:Name="StopwatchCompactView" Width="132" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Icon Kind="Timer" Fill="{StaticResource Orange}" Width="16" Height="16" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="StopwatchCompactText" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Orange}"
+                                      VerticalAlignment="Center" Margin="7,0,0,0"/>
+                    </StackPanel>
                 </Grid>
 
                 <Grid x:Name="RecordView" Width="132" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top">
@@ -879,7 +950,7 @@
                         </local:Icon>
                         </Grid>
                     </Border>
-                    <StackPanel Margin="64,0,22,0" VerticalAlignment="Center">
+                    <StackPanel x:Name="NoticeCopy" Margin="64,0,22,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="NoticeTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <Path x:Name="NoticeTitleMark" Width="12" Height="12" Margin="6,0,0,0"
@@ -888,6 +959,9 @@
                         <TextBlock x:Name="NoticeText" FontSize="12" Foreground="{StaticResource Dim}" Margin="0,1,0,0"
                                    TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
+                    <Button x:Name="NoticeAction" Style="{StaticResource ChipButton}" Width="76" Height="30"
+                            Margin="0,0,14,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Visibility="Collapsed" Click="NoticeAction_Click"/>
                 </Grid>
 
                 <Grid x:Name="MediaBigView" Width="380" Height="176" HorizontalAlignment="Center" VerticalAlignment="Top">
@@ -1166,14 +1240,22 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="TimerBigView" Width="330" Height="126" HorizontalAlignment="Center" VerticalAlignment="Top">
+                <Grid x:Name="TimerBigView" Style="{StaticResource ClockPage}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="42"/>
                         <RowDefinition/>
+                        <RowDefinition Height="56"/>
                     </Grid.RowDefinitions>
-                    <local:RowList Margin="10,8,10,0">
-                        <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
-                    </local:RowList>
+                    <Grid Margin="10,8,14,0">
+                        <local:RowList Margin="0,0,38,0">
+                            <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
+                        </local:RowList>
+                        <Button Style="{StaticResource ChipButton}" Width="24" Height="24" Margin="0,0,0,2"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Background="#19FFFFFF"
+                                Click="ClockSettings_Click" AutomationProperties.Name="Настройки часов">
+                            <local:Icon Kind="Gear" Width="13" Height="13" Fill="{StaticResource Dim}"/>
+                        </Button>
+                    </Grid>
                     <local:Puddle Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="20,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <Button Style="{StaticResource IconButton}" Width="50" Height="50" Click="TimerToggle_Click">
@@ -1207,53 +1289,76 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="TimerSetView" Width="300" Height="190" HorizontalAlignment="Center" VerticalAlignment="Top">
+                <Grid x:Name="TimerSetView" Style="{StaticResource ClockPage}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="42"/>
                         <RowDefinition/>
+                        <RowDefinition Height="56"/>
                     </Grid.RowDefinitions>
-                    <local:RowList Margin="10,8,10,0">
-                        <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
-                    </local:RowList>
-                    <StackPanel Grid.Row="1" Margin="14,0,14,0">
+                    <Grid Margin="10,8,14,0">
+                        <local:RowList Margin="0,0,38,0">
+                            <Button Style="{StaticResource BackButton}" Content="ТАЙМЕР" Click="MenuBack_Click"/>
+                        </local:RowList>
+                        <Button Style="{StaticResource ChipButton}" Width="24" Height="24" Margin="0,0,0,2"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Background="#19FFFFFF"
+                                Click="ClockSettings_Click" AutomationProperties.Name="Настройки часов">
+                            <local:Icon Kind="Gear" Width="13" Height="13" Fill="{StaticResource Dim}"/>
+                        </Button>
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="14,0,14,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="56"/>
+                            <RowDefinition Height="2"/>
+                            <RowDefinition Height="30"/>
+                            <RowDefinition/>
+                            <RowDefinition Height="36"/>
+                            <RowDefinition/>
+                        </Grid.RowDefinitions>
                         <local:Puddle Height="56">
                             <Button Style="{StaticResource IconButton}" HorizontalAlignment="Left" Click="TimerLess_Click">
                                 <local:Icon Kind="Minus" Width="16" Height="16"/>
                             </Button>
-                            <local:Digits x:Name="SetupText" Text="25:00" FontSize="38" FontWeight="SemiBold"
-                                          FontFamily="{StaticResource Display}"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Grid x:Name="TimerTimeUnits" Width="114" HorizontalAlignment="Center" ClipToBounds="True" SizeChanged="TimerTimeUnits_SizeChanged">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <local:ClockWheel x:Name="TimerMinutesWheel" Count="100" Picked="TimerUnit_Picked"
+                                                  AutomationProperties.Name="Минуты таймера"/>
+                                <TextBlock Grid.Column="1" Text=":" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <local:ClockWheel x:Name="TimerSecondsWheel" Grid.Column="2" Picked="TimerUnit_Picked"
+                                                  AutomationProperties.Name="Секунды таймера"/>
+                                <Border x:Name="TimerUnitIndicator" Grid.ColumnSpan="3" Style="{StaticResource ClockUnitLine}">
+                                    <Border.RenderTransform><TranslateTransform x:Name="TimerUnitMove"/></Border.RenderTransform>
+                                </Border>
+                            </Grid>
                             <Button Style="{StaticResource IconButton}" HorizontalAlignment="Right" Click="TimerMore_Click">
                                 <local:Icon Kind="Plus" Width="16" Height="16"/>
                             </Button>
                         </local:Puddle>
-                        <Grid Height="30" Margin="0,2,0,0">
-                            <local:Segments x:Name="TimerPresetSegments" Radius="9" SelectionRadius="9"
-                                            TrackOpacity="0.075" SelectionOpacity="0.16" SelectionColor="#FFFFB24F"
-                                            IsHitTestVisible="False" Panel.ZIndex="1"/>
-                            <local:RowList x:Name="TimerPresetRow" Orientation="Horizontal" Margin="2,0">
-                                <local:RowList.Resources>
-                                    <Style TargetType="Button">
-                                        <Setter Property="Cursor" Value="Hand"/>
-                                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="Button">
-                                                    <Border Background="Transparent"/>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                        <EventSetter Event="Click" Handler="TimerPreset_Click"/>
-                                    </Style>
-                                </local:RowList.Resources>
-                                <Button Tag="0"/>
-                                <Button Tag="1"/>
-                                <Button Tag="2"/>
-                                <Button Tag="3"/>
-                                <Button Tag="4"/>
-                            </local:RowList>
-                        </Grid>
-                        <Button Style="{StaticResource ChipButton}" Height="36" Margin="2,10,2,0" Content="Запустить"
+                        <Border x:Name="TimerPresetPlate" Grid.Row="2" Style="{StaticResource ClockChoicePlate}" Height="30" Padding="1">
+                            <Grid ClipToBounds="True">
+                                <Border x:Name="TimerPresetIndicator" Style="{StaticResource ClockChoiceIndicator}" Opacity="0">
+                                    <Border.RenderTransform><TranslateTransform x:Name="TimerPresetMove"/></Border.RenderTransform>
+                                </Border>
+                                <local:RowList x:Name="TimerPresetRow" Orientation="Horizontal" CellHighlightInset="2"
+                                               SizeChanged="TimerPresetRow_SizeChanged">
+                                    <local:RowList.Resources>
+                                        <Style TargetType="Button" BasedOn="{StaticResource ClockChoiceButton}">
+                                            <Setter Property="FontSize" Value="12.5"/>
+                                            <EventSetter Event="Click" Handler="TimerPreset_Click"/>
+                                        </Style>
+                                    </local:RowList.Resources>
+                                    <Button Tag="0"/>
+                                    <Button Tag="1"/>
+                                    <Button Tag="2"/>
+                                    <Button Tag="3"/>
+                                    <Button Tag="4"/>
+                                </local:RowList>
+                            </Grid>
+                        </Border>
+                        <Button x:Name="TimerStartButton" Grid.Row="4" Style="{StaticResource ChipButton}" Height="36" Margin="2,0" Content="Запустить"
                                 Background="{StaticResource Orange}" Foreground="Black" FontSize="13.5" FontWeight="SemiBold"
                                 MouseEnter="TimerStart_MouseEnter" MouseLeave="TimerStart_MouseLeave"
                                 Click="TimerStart_Click">
@@ -1280,6 +1385,354 @@
                                 </ControlTemplate>
                             </Button.Template>
                         </Button>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="ClockSettingsView" Style="{StaticResource ClockPage}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                        <RowDefinition Height="56"/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button x:Name="ClockSettingsBack" Style="{StaticResource BackButton}" Content="НАСТРОЙКИ ЧАСОВ" Click="ClockSettingsBack_Click"/>
+                    </local:RowList>
+                    <Grid Grid.Row="1" Margin="10,0" ClipToBounds="True">
+                        <ScrollViewer x:Name="ClockSettingsMainPage" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                            <local:RowList>
+                                <Button Style="{StaticResource RowButton}" Height="32" Click="ClockActivityDisplay_Click"
+                                        AutomationProperties.Name="Где показывать активности часов">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="Активности" Margin="0,0,8,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <local:Segments Grid.Column="1" x:Name="ClockActivityDisplaySegments" Style="{StaticResource RowSegments}" Labels="Отдельно|В островке"/>
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="ClockPlacementRow" Style="{StaticResource RowButton}" Height="32" Click="ClockPlacement_Click"
+                                        AutomationProperties.Name="Положение отдельного островка часов">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="Позиция" Margin="0,0,8,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <local:Segments Grid.Column="1" x:Name="ClockPlacementSegments" Style="{StaticResource RowSegments}" Labels="Слева|Снизу|Справа"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="28" Click="ClockPausedStopwatch_Click">
+                                    <Grid>
+                                        <TextBlock Text="Секундомер на паузе" VerticalAlignment="Center"/>
+                                        <local:Toggle x:Name="ClockPausedStopwatchSwitch" Style="{StaticResource RowSwitch}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="27" Tag="Alarm" Click="ClockSettingsSection_Click">
+                                    <Grid>
+                                        <local:Icon Style="{StaticResource RowIcon}" Kind="Bell" Width="14" Height="14"/>
+                                        <TextBlock Style="{StaticResource RowLabel}" Text="Сигнал будильника" Margin="22,0,18,0"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="27" Tag="DateTime" Click="ClockSettingsSection_Click">
+                                    <Grid>
+                                        <local:Icon Style="{StaticResource RowIcon}" Kind="Clock" Width="14" Height="14"/>
+                                        <TextBlock Style="{StaticResource RowLabel}" Text="Дата и время" Margin="22,0,18,0"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                            </local:RowList>
+                        </ScrollViewer>
+                        <ScrollViewer x:Name="ClockSettingsAlarmPage" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                            <local:RowList>
+                                <Button Style="{StaticResource RowButton}" Height="38" Click="ClockWakeAlarm_Click">
+                                    <Grid>
+                                        <StackPanel Margin="0,0,55,0" VerticalAlignment="Center">
+                                            <TextBlock Text="Будить компьютер"/>
+                                            <TextBlock Text="Из сна, если Windows разрешает" Foreground="{StaticResource Dim}" FontSize="10"/>
+                                        </StackPanel>
+                                        <local:Toggle x:Name="ClockWakeSwitch" Style="{StaticResource RowSwitch}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="34" Click="ClockAlarmFadeIn_Click">
+                                    <Grid><TextBlock Text="Нарастание громкости" Margin="0,0,52,0" VerticalAlignment="Center"/>
+                                        <local:Toggle x:Name="ClockAlarmFadeInSwitch" Style="{StaticResource RowSwitch}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="34" Tag="Interval" Click="ClockSettingsSection_Click">
+                                    <Grid>
+                                        <TextBlock Text="Повтор сигнала" Margin="0,0,85,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ClockSnoozeIntervalText" Foreground="{StaticResource Dim}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,17,0"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="34" Tag="Limit" Click="ClockSettingsSection_Click">
+                                    <Grid>
+                                        <TextBlock Text="Число откладываний" Margin="0,0,85,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ClockSnoozeLimitText" Foreground="{StaticResource Dim}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,17,0"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="34" Tag="Key" Click="ClockSettingsSection_Click">
+                                    <Grid>
+                                        <TextBlock Text="Пробел при сигнале" Margin="0,0,90,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ClockAlarmKeyText" Foreground="{StaticResource Dim}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,17,0"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="38" Click="ClockAlarmNotice_Click">
+                                    <Grid>
+                                        <StackPanel Margin="0,0,55,0" VerticalAlignment="Center">
+                                            <TextBlock Text="Предупреждение"/>
+                                            <TextBlock Text="За 5 минут до сигнала" Foreground="{StaticResource Dim}" FontSize="10"/>
+                                        </StackPanel>
+                                        <local:Toggle x:Name="ClockAlarmNoticeSwitch" Style="{StaticResource RowSwitch}"/>
+                                    </Grid>
+                                </Button>
+                            </local:RowList>
+                        </ScrollViewer>
+                        <local:RowList x:Name="ClockSettingsDatePage" Visibility="Collapsed">
+                            <Button Style="{StaticResource RowButton}" Height="36" Click="Clock24Hour_Click">
+                                <Grid>
+                                    <TextBlock Text="24-часовой формат" Margin="0,0,52,0" VerticalAlignment="Center"/>
+                                    <local:Toggle x:Name="Clock24HourSwitch" Style="{StaticResource RowSwitch}"/>
+                                </Grid>
+                            </Button>
+                            <Border CornerRadius="12" Background="#10FFFFFF" Padding="12,7" Margin="0,2">
+                                <StackPanel>
+                                    <TextBlock x:Name="ClockSettingsDateText" FontSize="12" Foreground="{StaticResource Dim}"/>
+                                    <TextBlock x:Name="ClockSettingsTimeText" FontSize="20" FontWeight="SemiBold" Foreground="White"/>
+                                </StackPanel>
+                            </Border>
+                            <Button Style="{StaticResource RowButton}" Height="37" Click="ClockWindowsTime_Click">
+                                <Grid>
+                                    <StackPanel Margin="0,0,20,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Дата и время Windows"/>
+                                        <TextBlock Text="Синхронизация и ручной ввод" FontSize="10" Foreground="{StaticResource Dim}"/>
+                                    </StackPanel>
+                                    <local:Icon Style="{StaticResource RowChevron}"/>
+                                </Grid>
+                            </Button>
+                        </local:RowList>
+                        <StackPanel x:Name="ClockSettingsChoicesPage" Visibility="Collapsed" Margin="3,0"/>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="ClockAlarmView" Style="{StaticResource ClockPage}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                        <RowDefinition Height="56"/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="10,8,14,0">
+                        <local:RowList Margin="0,0,38,0">
+                            <Button x:Name="ClockAlarmBack" Style="{StaticResource BackButton}" Content="БУДИЛЬНИК"
+                                    Click="ClockAlarmBack_Click"/>
+                        </local:RowList>
+                        <Button x:Name="ClockAlarmNew" Style="{StaticResource ChipButton}" Width="24" Height="24"
+                                Margin="0,0,0,2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Background="#19FFFFFF" Click="ClockAlarmNew_Click"
+                                AutomationProperties.Name="Новый будильник">
+                            <local:Icon Kind="Plus" Width="12" Height="12" Fill="{StaticResource Orange}"/>
+                        </Button>
+                        <Button x:Name="ClockAlarmSave" Style="{StaticResource ChipButton}" Width="24" Height="24"
+                                Margin="0,0,0,2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Background="#26FF9F0A" Click="ClockAlarmAdd_Click" Visibility="Collapsed"
+                                AutomationProperties.Name="Добавить будильник">
+                            <local:Icon Kind="Check" Width="13" Height="13" Fill="{StaticResource Orange}"/>
+                        </Button>
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="14,0" ClipToBounds="True">
+                        <Grid x:Name="ClockAlarmListPage" Margin="0,2,0,0">
+                            <TextBlock x:Name="ClockAlarmEmpty" Text="Будильников пока нет" Foreground="{StaticResource Dim}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12"/>
+                            <ScrollViewer x:Name="ClockAlarmList" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                                <local:RowList x:Name="ClockAlarmRows"/>
+                            </ScrollViewer>
+                        </Grid>
+                        <Grid x:Name="ClockAlarmEditor" Visibility="Collapsed" IsHitTestVisible="False">
+                            <StackPanel Margin="0,3,0,0">
+                                <local:Puddle Height="52">
+                                    <Button Style="{StaticResource IconButton}" Width="36" Height="36" HorizontalAlignment="Left"
+                                            Tag="-1" Click="ClockAlarmStep_Click" AutomationProperties.Name="Уменьшить выбранное значение">
+                                        <local:Icon Kind="Minus" Width="14" Height="14"/>
+                                    </Button>
+                                    <Grid x:Name="AlarmTimeUnits" Width="160" HorizontalAlignment="Center" ClipToBounds="True" SizeChanged="AlarmTimeUnits_SizeChanged">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition/>
+                                            <ColumnDefinition Width="9"/>
+                                            <ColumnDefinition/>
+                                            <ColumnDefinition Width="9"/>
+                                            <ColumnDefinition/>
+                                        </Grid.ColumnDefinitions>
+                                        <local:ClockWheel x:Name="AlarmHours" Count="24" Picked="ClockAlarmUnit_Picked" AutomationProperties.Name="Часы"/>
+                                        <TextBlock Grid.Column="1" Text=":" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <local:ClockWheel x:Name="AlarmMinutes" Grid.Column="2" Count="60" Picked="ClockAlarmUnit_Picked" AutomationProperties.Name="Минуты"/>
+                                        <TextBlock Grid.Column="3" Text=":" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <local:ClockWheel x:Name="AlarmSeconds" Grid.Column="4" Count="60" Picked="ClockAlarmUnit_Picked" AutomationProperties.Name="Секунды"/>
+                                        <Border x:Name="AlarmUnitIndicator" Grid.ColumnSpan="5" Style="{StaticResource ClockUnitLine}">
+                                            <Border.RenderTransform><TranslateTransform x:Name="AlarmUnitMove"/></Border.RenderTransform>
+                                        </Border>
+                                    </Grid>
+                                    <Button Style="{StaticResource IconButton}" Width="36" Height="36" HorizontalAlignment="Right"
+                                            Tag="1" Click="ClockAlarmStep_Click" AutomationProperties.Name="Увеличить выбранное значение">
+                                        <local:Icon Kind="Plus" Width="14" Height="14"/>
+                                    </Button>
+                                </local:Puddle>
+                                <Grid Margin="0,6,0,0" MouseEnter="ClockAlarmNameField_Hover" MouseLeave="ClockAlarmNameField_Hover">
+                                    <Border x:Name="ClockAlarmNameHighlight" CornerRadius="13" Background="White"
+                                            Opacity="0" IsHitTestVisible="False"/>
+                                    <TextBox x:Name="ClockAlarmLabel" Style="{StaticResource AlarmNameInput}" MaxLength="40"
+                                             AutomationProperties.Name="Название будильника, необязательно"
+                                             PreviewMouseLeftButtonDown="ClockAlarmInput_Click" PreviewKeyDown="ClockAlarmInput_KeyDown"/>
+                                    <TextBlock Text="Название" Foreground="{StaticResource Faint}" FontSize="12"
+                                               Margin="13,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=ClockAlarmLabel}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <local:RowList Margin="0,5,0,0">
+                                    <Button Style="{StaticResource RowButton}" Height="34" Click="ClockAlarmOptions_Click">
+                                        <Grid>
+                                            <local:Icon Kind="Gear" Style="{StaticResource RowIcon}" Width="14" Height="14"/>
+                                            <TextBlock Style="{StaticResource RowLabel}" Text="Настройки" Margin="22,0,0,0"/>
+                                            <local:Icon Style="{StaticResource RowChevron}"/>
+                                        </Grid>
+                                    </Button>
+                                </local:RowList>
+                            </StackPanel>
+                        </Grid>
+                        <Grid x:Name="ClockAlarmOptionsPage" Visibility="Collapsed" IsHitTestVisible="False">
+                            <local:RowList Margin="0,4,0,0">
+                                <Button Style="{StaticResource RowButton}" Height="37" Tag="Repeat" Click="ClockAlarmOption_Click">
+                                    <Grid>
+                                        <TextBlock Text="Повтор" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ClockAlarmRepeatChoice" Foreground="{StaticResource Dim}" FontSize="11.5"
+                                                   Margin="0,0,18,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource RowButton}" Height="37" Tag="Tone" Click="ClockAlarmOption_Click">
+                                    <Grid>
+                                        <TextBlock Text="Мелодия" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ClockAlarmToneChoice" Foreground="{StaticResource Dim}" FontSize="11.5"
+                                                   Margin="0,0,18,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        <local:Icon Style="{StaticResource RowChevron}"/>
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="ClockAlarmDeleteAfterRow" Height="37" Style="{StaticResource RowButton}"
+                                        Click="ClockAlarmDeleteAfter_Click" AutomationProperties.Name="Удалить после сигнала">
+                                    <Grid>
+                                        <TextBlock Text="Удалить после сигнала" VerticalAlignment="Center"/>
+                                        <local:Toggle x:Name="ClockAlarmDeleteAfterSwitch" Style="{StaticResource RowSwitch}" Width="36" Height="18"/>
+                                    </Grid>
+                                </Button>
+                            </local:RowList>
+                        </Grid>
+                        <Grid x:Name="ClockAlarmRepeatPage" Visibility="Collapsed" IsHitTestVisible="False">
+                            <StackPanel>
+                                <local:RowList x:Name="ClockAlarmRepeatRows">
+                                    <Button Style="{StaticResource RowButton}" Height="32" Content="Однократно" Tag="0" Click="ClockAlarmRepeat_Click"/>
+                                    <Button Style="{StaticResource RowButton}" Height="32" Content="Ежедневно" Tag="127" Click="ClockAlarmRepeat_Click"/>
+                                    <Button Style="{StaticResource RowButton}" Height="32" Content="По будням" Tag="62" Click="ClockAlarmRepeat_Click"/>
+                                </local:RowList>
+                                <Border Style="{StaticResource ClockChoicePlate}" Height="37" Margin="0,6,0,0">
+                                    <local:RowList x:Name="ClockAlarmDaysRow" Orientation="Horizontal" CellHighlightInset="1">
+                                        <local:RowList.Resources>
+                                            <Style TargetType="Button" BasedOn="{StaticResource ClockChoiceButton}">
+                                                <Setter Property="Margin" Value="1,0"/>
+                                                <EventSetter Event="Click" Handler="ClockAlarmDay_Click"/>
+                                            </Style>
+                                        </local:RowList.Resources>
+                                        <Button Content="Пн" Tag="2" AutomationProperties.Name="Понедельник"/>
+                                        <Button Content="Вт" Tag="4" AutomationProperties.Name="Вторник"/>
+                                        <Button Content="Ср" Tag="8" AutomationProperties.Name="Среда"/>
+                                        <Button Content="Чт" Tag="16" AutomationProperties.Name="Четверг"/>
+                                        <Button Content="Пт" Tag="32" AutomationProperties.Name="Пятница"/>
+                                        <Button Content="Сб" Tag="64" AutomationProperties.Name="Суббота"/>
+                                        <Button Content="Вс" Tag="1" AutomationProperties.Name="Воскресенье"/>
+                                    </local:RowList>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                        <Grid x:Name="ClockAlarmTonePage" Visibility="Collapsed" IsHitTestVisible="False">
+                            <local:RowList x:Name="ClockAlarmToneRows">
+                                <Button Style="{StaticResource RowButton}" Height="33" Content="Стандартная" Tag="Default" Click="ClockAlarmTone_Click"/>
+                                <Button Style="{StaticResource RowButton}" Height="33" Content="Сигнал 2" Tag="Alternate" Click="ClockAlarmTone_Click"/>
+                                <Button Style="{StaticResource RowButton}" Height="33" Content="Сигнал 3" Tag="Soft" Click="ClockAlarmTone_Click"/>
+                                <Button Style="{StaticResource RowButton}" Height="33" Content="Без звука" Tag="Silent" Click="ClockAlarmTone_Click"/>
+                            </local:RowList>
+                        </Grid>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="ClockStopwatchView" Style="{StaticResource ClockPage}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition/>
+                        <RowDefinition Height="56"/>
+                    </Grid.RowDefinitions>
+                    <local:RowList Margin="10,8,10,0">
+                        <Button Style="{StaticResource BackButton}" Content="СЕКУНДОМЕР" Click="MenuBack_Click"/>
+                    </local:RowList>
+                    <Grid Grid.Row="1" Margin="14,0,14,4">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="45"/>
+                            <RowDefinition/>
+                            <RowDefinition Height="37"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="ClockStopwatchText" Grid.RowSpan="2" Text="00:00.00" FontFamily="{StaticResource Display}"
+                                   FontSize="38" FontWeight="Medium" Typography.NumeralAlignment="Tabular"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <ScrollViewer x:Name="ClockStopwatchLaps" Grid.Row="1" VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                            <StackPanel x:Name="ClockStopwatchLapRows"/>
+                        </ScrollViewer>
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Button x:Name="ClockStopwatchReset" Style="{StaticResource ChipButton}" Width="36" Height="34" Margin="0,0,10,0"
+                                    Background="#26FF9F0A" Visibility="Collapsed" Click="ClockStopwatchReset_Click"
+                                    AutomationProperties.Name="Сбросить">
+                                <Grid Width="16" Height="16">
+                                    <Path x:Name="ClockStopwatchLapMark" Data="M3,14 V2 L13,6 L3,9"
+                                          Stroke="{StaticResource Orange}" StrokeThickness="1.55" StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round" Visibility="Collapsed"/>
+                                    <Path x:Name="ClockStopwatchResetMark" Data="M4,5.5 A5,5 0 1 1 3.2,10 M4,2 V5.5 H7.5"
+                                          Stroke="{StaticResource Orange}" StrokeThickness="1.55" StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="ClockStopwatchToggle" Style="{StaticResource ChipButton}" Width="72" Height="34" Margin="0"
+                                    Background="{StaticResource Orange}" Click="ClockStopwatchToggle_Click" AutomationProperties.Name="Старт">
+                                <Grid Width="16" Height="16">
+                                    <Path x:Name="ClockStopwatchPlayMark" Data="M5,2 L14,8 L5,14 Z" Fill="Black" Stroke="Black"
+                                          StrokeThickness="1.5" StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform><ScaleTransform/></Path.RenderTransform>
+                                    </Path>
+                                    <Path x:Name="ClockStopwatchPauseMark" Data="M5,3 V13 M11,3 V13" Stroke="Black"
+                                          StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0"
+                                          RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform><ScaleTransform/></Path.RenderTransform>
+                                    </Path>
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="ClockAlarmAlertView" Width="330" Height="124" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <StackPanel Margin="18,12,18,12">
+                        <TextBlock Text="БУДИЛЬНИК" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{StaticResource Orange}" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="ClockAlarmAlertTitle" FontFamily="{StaticResource Display}" FontSize="24"
+                                   FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextAlignment="Center" Margin="0,2,0,7"/>
+                        <UniformGrid x:Name="ClockAlarmAlertActions" Rows="1" Columns="2">
+                            <Button x:Name="ClockAlarmSnoozeButton" Style="{StaticResource ChipButton}" Height="32" Content="Через 5 мин" Click="ClockAlarmSnooze_Click"/>
+                            <Button Style="{StaticResource ChipButton}" Height="32" Content="Готово" Click="ClockAlarmDismiss_Click"
+                                    Background="{StaticResource Orange}" Foreground="Black"/>
+                        </UniformGrid>
                     </StackPanel>
                 </Grid>
 
@@ -1672,7 +2125,7 @@
                         <Button Style="{StaticResource RowButton}" Click="TimerRow_Click">
                             <Grid>
                                 <local:Icon Style="{StaticResource RowIcon}" Kind="Clock"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Таймер"/>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Часы"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <local:Digits x:Name="MenuTimer" VerticalAlignment="Center"/>
                                     <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
@@ -1870,119 +2323,96 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="LyricsPage" Width="352" Height="526" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <local:RowList Margin="10,8,10,0">
-                        <Button Style="{StaticResource BackButton}" Content="ТЕКСТ ПЕСЕН" Click="LyricsSettingsBack_Click"/>
-                        <Button Style="{StaticResource RowButton}" Click="Lyrics_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Quote"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Показывать текст"/>
-                                <local:Toggle x:Name="LyricsSwitch" Style="{StaticResource RowSwitch}"/>
-                            </Grid>
-                        </Button>
-                        <Button Style="{StaticResource RowButton}" Click="UnsyncedLyrics_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Lines"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Без синхронизации"/>
-                                <local:Toggle x:Name="UnsyncedLyricsSwitch" Style="{StaticResource RowSwitch}"/>
-                            </Grid>
-                        </Button>
-                        <Button Style="{StaticResource RowButton}" Click="LyricEffects_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Sparkle"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Эффекты строк"/>
-                                <local:Toggle x:Name="LyricEffectsSwitch" Style="{StaticResource RowSwitch}"/>
-                            </Grid>
-                        </Button>
-                        <Button Style="{StaticResource RowButton}" Click="LyricFxRow_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Stars"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Эффекты текста"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="LyricFxText" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
-                                    <local:Icon x:Name="LyricFxChevron" Style="{StaticResource RowChevron}" Margin="8,1,0,0"
-                                                RenderTransformOrigin="0.5,0.5">
-                                        <local:Icon.RenderTransform>
-                                            <RotateTransform/>
-                                        </local:Icon.RenderTransform>
-                                    </local:Icon>
-                                </StackPanel>
-                            </Grid>
-                        </Button>
-                        <Border x:Name="LyricFxTiles" Height="0" Visibility="Collapsed" ClipToBounds="True"
-                                SizeChanged="LyricFxTiles_SizeChanged">
-                                <UniformGrid x:Name="LyricFxStrip" Columns="4" Height="70" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
-                                    <RadioButton Style="{StaticResource Tile}" Tag="Без эффекта" Click="LyricFxTile_Click" ToolTip="Без анимации">
-                                        <local:TextEffectPreview Kind="Off"/>
-                                    </RadioButton>
-                                    <RadioButton Style="{StaticResource Tile}" Tag="Подъём" Click="LyricFxTile_Click" ToolTip="Нежный подъём букв">
-                                        <local:TextEffectPreview Kind="Lift"/>
-                                    </RadioButton>
-                                    <RadioButton Style="{StaticResource Tile}" Tag="Сияние" Click="LyricFxTile_Click" ToolTip="Свечение с подъёмом букв">
-                                        <local:TextEffectPreview Kind="Glow"/>
-                                    </RadioButton>
-                                    <RadioButton Style="{StaticResource Tile}" Tag="Перелив" Click="LyricFxTile_Click" ToolTip="Плавный перелив оттенком">
-                                        <local:TextEffectPreview Kind="Shimmer"/>
-                                    </RadioButton>
-                                </UniformGrid>
-                        </Border>
-                        <Button Style="{StaticResource RowButton}" Click="LyricParting_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Parting"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="Буквы расступаются"/>
-                                <local:Toggle x:Name="LyricPartingSwitch" Style="{StaticResource RowSwitch}"/>
-                            </Grid>
-                        </Button>
-                        <Button Style="{StaticResource RowButton}" Click="PointerLyric_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="PointerText"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="У курсора"/>
-                                <local:Segments x:Name="PointerLyricSegments" Style="{StaticResource RowSegments}" Labels="Выкл|Столбик|Строка"/>
-                            </Grid>
-                        </Button>
-                        <Button Style="{StaticResource RowButton}" Height="28" Margin="0,6,0,0"
-                                Click="LyricsSourceList_Click" AutomationProperties.Name="Источники">
-                            <Grid>
-                                <TextBlock Style="{StaticResource Caption}" Text="ИСТОЧНИКИ" VerticalAlignment="Center"/>
-                                <local:Icon x:Name="LyricsSourceListChevron" Style="{StaticResource RowChevron}" RenderTransformOrigin="0.5,0.5">
-                                    <local:Icon.RenderTransform><RotateTransform Angle="90"/></local:Icon.RenderTransform>
-                                </local:Icon>
-                            </Grid>
-                        </Button>
-                        <Border x:Name="LyricsSourceList" Height="136" ClipToBounds="True" SizeChanged="LyricsSourceList_SizeChanged">
-                        <UniformGrid x:Name="SourceChips" Columns="4" Margin="9,0">
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Lrclib}" Content="LRCLIB" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Deezer}" Content="Deezer" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.NetEase}" Content="NetEase" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.QqMusic}" Content="QQ Music" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.YouTubeMusic}" Content="YouTube Music" FontSize="10.5" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.AmllTtmlDb}" Content="AMLL TTML DB" FontSize="10.5" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.LiriQo}" Content="LiriQo" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Kugou}" Content="Kugou" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Paxsenix}" Click="Source_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Paxsenix"/>
-                                    <TextBlock Text="β" FontWeight="Bold" Foreground="{StaticResource Orange}" Margin="4,0,0,0"/>
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Genius}" Content="Genius" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.Karalyr}" Content="Karalyr" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.BetterLyrics}" Content="Better Lyrics" Click="Source_Click"/>
-                            <ToggleButton Style="{StaticResource SourceChip}" Tag="{x:Static local:LyricSource.LrcMux}" Content="LRC Mux" Click="Source_Click"/>
-                        </UniformGrid>
-                        </Border>
-                        <TextBlock Style="{StaticResource Caption}" Text="ИНТЕГРАЦИИ" Margin="12,10,0,4"/>
-                        <Button Style="{StaticResource RowButton}" Click="SoundCloudLink_Click">
-                            <Grid>
-                                <local:Icon Style="{StaticResource RowIcon}" Kind="Note"/>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="SoundCloud"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SoundCloudLinkStatus" Foreground="{StaticResource Dim}" Text="Отдельное окно"/>
-                                    <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
-                                </StackPanel>
-                            </Grid>
-                        </Button>
-                    </local:RowList>
+                <Grid x:Name="LyricsPage" Width="352" Height="396" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <ScrollViewer x:Name="LyricsSettingsScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                        <local:RowList Margin="10,8,10,0">
+                            <Button Style="{StaticResource BackButton}" Content="ТЕКСТ ПЕСЕН" Click="LyricsSettingsBack_Click"/>
+                            <Button Style="{StaticResource RowButton}" Click="Lyrics_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Quote"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Показывать текст"/>
+                                    <local:Toggle x:Name="LyricsSwitch" Style="{StaticResource RowSwitch}"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RowButton}" Click="UnsyncedLyrics_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Lines"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Без синхронизации"/>
+                                    <local:Toggle x:Name="UnsyncedLyricsSwitch" Style="{StaticResource RowSwitch}"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RowButton}" Click="LyricParting_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Parting"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Буквы расступаются"/>
+                                    <local:Toggle x:Name="LyricPartingSwitch" Style="{StaticResource RowSwitch}"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RowButton}" Click="LyricEffects_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Sparkle"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Эффекты строк"/>
+                                    <local:Toggle x:Name="LyricEffectsSwitch" Style="{StaticResource RowSwitch}"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RowButton}" Click="LyricFxRow_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Stars"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Эффекты текста"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LyricFxText" Foreground="{StaticResource Dim}" VerticalAlignment="Center"/>
+                                        <local:Icon x:Name="LyricFxChevron" Style="{StaticResource RowChevron}" Margin="8,1,0,0"
+                                                    RenderTransformOrigin="0.5,0.5">
+                                            <local:Icon.RenderTransform>
+                                                <RotateTransform/>
+                                            </local:Icon.RenderTransform>
+                                        </local:Icon>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                            <Border x:Name="LyricFxTiles" Height="0" Visibility="Collapsed" ClipToBounds="True">
+                                    <UniformGrid x:Name="LyricFxStrip" Rows="1" Columns="3" Height="64" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Без эффекта" Click="LyricFxTile_Click" ToolTip="Без анимации">
+                                            <local:TextEffectPreview Kind="Off"/>
+                                        </RadioButton>
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Сияние" Click="LyricFxTile_Click" ToolTip="Свечение с подъёмом букв">
+                                            <local:TextEffectPreview Kind="Glow"/>
+                                        </RadioButton>
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Перелив" Click="LyricFxTile_Click" ToolTip="Плавный перелив оттенком">
+                                            <local:TextEffectPreview Kind="Shimmer"/>
+                                        </RadioButton>
+                                    </UniformGrid>
+                            </Border>
+                            <Button Style="{StaticResource RowButton}" Click="PointerLyric_Click">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="PointerText"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="У курсора"/>
+                                    <local:Segments x:Name="PointerLyricSegments" Style="{StaticResource RowSegments}" Labels="Выкл|Столбик|Строка"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RowButton}" Click="LyricSourceMode_Click"
+                                    AutomationProperties.Name="Источники текста песен">
+                                <Grid>
+                                    <local:Icon Style="{StaticResource RowIcon}" Kind="Tray"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Источники"/>
+                                    <local:Segments x:Name="LyricSourceSegments" Style="{StaticResource RowSegments}" Labels="Оптимально|Полный"/>
+                                </Grid>
+                            </Button>
+                            <TextBlock Style="{StaticResource Caption}" Text="ИНТЕГРАЦИИ" Margin="12,10,0,4"/>
+                            <Button Style="{StaticResource RowButton}" Click="SoundCloudLink_Click">
+                                <Grid>
+                                    <Path Width="18" Height="18" Stretch="Uniform" Fill="{StaticResource Dim}"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Data="M0,7 H1 V10 H0 Z M2,5 H3 V11 H2 Z M4,4 H5 V11 H4 Z M6,5 H7 V11 H6 Z M8,3 H9 V11 H8 Z M10,2 H11 V11 H10 Z M12,1 C15,-0.5 18,1.5 18.5,4.5 C22,3.5 24,5.5 24,8 C24,9.7 22.6,11 21,11 H12 Z"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="SoundCloud"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SoundCloudLinkStatus" Foreground="{StaticResource Dim}" Text="Отдельное окно"/>
+                                        <local:Icon Style="{StaticResource RowChevron}" Margin="8,1,0,0"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </local:RowList>
+                    </ScrollViewer>
                 </Grid>
 
                 <Grid x:Name="UpdatePage" Width="320" Height="150" HorizontalAlignment="Center" VerticalAlignment="Top">
@@ -2098,11 +2528,22 @@
                                         </StackPanel>
                                     </Grid>
                                 </Button>
-                                <Border x:Name="EqualizerTiles" Height="0" Visibility="Collapsed" ClipToBounds="True">
-                                    <UniformGrid x:Name="EqualizerStrip" Rows="1" Height="64" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
-                                        <RadioButton Style="{StaticResource Tile}" Tag="Полоски" AutomationProperties.Name="Полоски" Click="EqualizerTile_Click"><Border Background="#E609090B" CornerRadius="8"><local:Equalizer Preview="True" Bars="8" Few="8" Dots="False" Fill="#FFB24F" Width="56" Height="25" IsHitTestVisible="False"/></Border></RadioButton>
-                                        <RadioButton Style="{StaticResource Tile}" Tag="Матрица" AutomationProperties.Name="Матрица" Click="EqualizerTile_Click"><Border Background="#E609090B" CornerRadius="8"><local:Equalizer Preview="True" Bars="8" Few="8" Dots="True" Fill="#FFB24F" Width="56" Height="25" IsHitTestVisible="False"/></Border></RadioButton>
-                                    </UniformGrid>
+                                <Border x:Name="EqualizerTiles" Height="0" Visibility="Collapsed" ClipToBounds="True" Tag="55">
+                                    <Border Height="53" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0"
+                                            Background="#16FFFFFF" CornerRadius="14">
+                                        <UniformGrid x:Name="EqualizerStrip" Rows="1">
+                                            <RadioButton Style="{StaticResource EqualizerTile}" Tag="Полоски"
+                                                         AutomationProperties.Name="Полоски" Click="EqualizerTile_Click">
+                                                <local:Equalizer Preview="True" Bars="8" Few="8" Dots="False" Fill="#FFB24F"
+                                                                 Width="56" Height="24" IsHitTestVisible="False"/>
+                                            </RadioButton>
+                                            <RadioButton Style="{StaticResource EqualizerTile}" Tag="Матрица"
+                                                         AutomationProperties.Name="Матрица" Click="EqualizerTile_Click">
+                                                <local:Equalizer Preview="True" Bars="8" Few="8" Dots="True" Fill="#FFB24F"
+                                                                 Width="56" Height="24" IsHitTestVisible="False"/>
+                                            </RadioButton>
+                                        </UniformGrid>
+                                    </Border>
                                 </Border>
 <Button Style="{StaticResource RowButton}" Click="SeekStyleRow_Click">
 <Grid>
@@ -2118,9 +2559,9 @@
 </Button>
 <Border x:Name="SeekStyleTiles" Height="0" Visibility="Collapsed" ClipToBounds="True">
 <UniformGrid x:Name="SeekStyleStrip" Rows="1" Height="64" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
-<RadioButton Style="{StaticResource Tile}" Tag="По строкам" Click="SeekStyleTile_Click"><local:SeekPreview Kind="Lines"/></RadioButton>
-<RadioButton Style="{StaticResource Tile}" Tag="Soundcloud" Click="SeekStyleTile_Click"><local:SeekPreview Kind="TrackShape"/></RadioButton>
-<RadioButton Style="{StaticResource Tile}" Tag="Волна" Click="SeekStyleTile_Click"><local:SeekPreview Kind="Wave"/></RadioButton>
+<RadioButton Style="{StaticResource PreviewTile}" Tag="По строкам" Click="SeekStyleTile_Click"><local:SeekPreview Kind="Lines"/></RadioButton>
+<RadioButton Style="{StaticResource PreviewTile}" Tag="Soundcloud" Click="SeekStyleTile_Click"><local:SeekPreview Kind="TrackShape"/></RadioButton>
+<RadioButton Style="{StaticResource PreviewTile}" Tag="Волна" Click="SeekStyleTile_Click"><local:SeekPreview Kind="Wave"/></RadioButton>
 </UniformGrid>
 </Border>
 <Button x:Name="SeekHoverRow" Style="{StaticResource RowButton}" Click="SeekHoverRow_Click">
@@ -2191,13 +2632,13 @@
                                 </Button>
                                 <Border x:Name="LyricChangeTiles" Height="0" Visibility="Collapsed" ClipToBounds="True">
                                     <UniformGrid x:Name="LyricChangeStrip" Rows="1" Height="64" Margin="6,2,6,0" VerticalAlignment="Top" Opacity="0">
-                                        <RadioButton Style="{StaticResource Tile}" Tag="Плавно" Click="LyricChangeTile_Click">
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Плавно" Click="LyricChangeTile_Click">
                                             <local:LyricPreview Change="Smooth"/>
                                         </RadioButton>
-                                        <RadioButton Style="{StaticResource Tile}" Tag="Волна" Click="LyricChangeTile_Click">
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Волна" Click="LyricChangeTile_Click">
                                             <local:LyricPreview Change="Wave"/>
                                         </RadioButton>
-                                        <RadioButton Style="{StaticResource Tile}" Tag="Барабан" Click="LyricChangeTile_Click">
+                                        <RadioButton Style="{StaticResource PreviewTile}" Tag="Барабан" Click="LyricChangeTile_Click">
                                             <local:LyricPreview Change="Drum"/>
                                         </RadioButton>
                                     </UniformGrid>
@@ -2577,7 +3018,7 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid x:Name="QrView" Width="320" Height="104" HorizontalAlignment="Center" VerticalAlignment="Top">
+                <Grid x:Name="QrView" Width="320" Height="190" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <StackPanel Margin="10,8,10,0" VerticalAlignment="Top">
                         <local:RowList>
                             <Button Style="{StaticResource BackButton}" Content="QR-КОД С ЭКРАНА" Click="MenuBack_Click"/>
@@ -2588,7 +3029,68 @@
                             <Button Style="{StaticResource ChipButton}" Height="40" FontSize="13.5" FontWeight="SemiBold"
                                     Content="Выбрать область" Click="QrArea_Click"/>
                         </UniformGrid>
+                        <Grid Margin="4,12,4,0">
+                            <TextBox x:Name="QrInput" Style="{StaticResource AlarmNameInput}" MaxLength="2000"
+                                     AutomationProperties.Name="Текст или ссылка для QR-кода"
+                                     PreviewMouseLeftButtonDown="QrInput_Click" PreviewKeyDown="QrInput_KeyDown"
+                                     TextChanged="QrInput_TextChanged"/>
+                            <TextBlock Text="Текст или ссылка" Foreground="{StaticResource Faint}" FontSize="12"
+                                       Margin="13,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=QrInput}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Button Style="{StaticResource ChipButton}" Height="34" Margin="4,8,4,0"
+                                Content="Создать QR-код" Click="QrGenerate_Click"/>
+                        <TextBlock x:Name="QrInputError" Foreground="{StaticResource Orange}" FontSize="11"
+                                   Margin="6,3,6,0" Visibility="Collapsed"/>
+                        <Image x:Name="QrGeneratedImage" Width="256" Height="256" Margin="0,10,0,0"
+                               RenderOptions.BitmapScalingMode="NearestNeighbor" Visibility="Collapsed"
+                               AutomationProperties.Name="Сгенерированный QR-код"/>
                     </StackPanel>
+                </Grid>
+                <Grid x:Name="ClockNavigation" Style="{StaticResource ClockPage}" Opacity="0"
+                      Visibility="Collapsed" IsHitTestVisible="False">
+                    <Grid.RenderTransform><TranslateTransform x:Name="ClockNavigationShift"/></Grid.RenderTransform>
+                    <Border Style="{StaticResource ClockChoicePlate}" Margin="14,0,14,12" VerticalAlignment="Bottom">
+                        <Grid ClipToBounds="True">
+                            <Border x:Name="ClockTabIndicator" Style="{StaticResource ClockChoiceIndicator}">
+                                <Border.RenderTransform><TranslateTransform x:Name="ClockTabMove"/></Border.RenderTransform>
+                            </Border>
+                        <local:RowList x:Name="ClockTabsRow" Orientation="Horizontal" CellHighlightInset="2" SizeChanged="ClockTabsRow_SizeChanged">
+                            <Button Style="{StaticResource ClockChoiceButton}" Tag="Alarm" Click="ClockTab_Click"
+                                    AutomationProperties.Name="Будильник">
+                                <StackPanel>
+                                    <local:Icon Kind="Bell" Width="15" Height="15" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    <TextBlock Text="Будильник" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ClockChoiceButton}" Tag="Timer" Click="ClockTab_Click"
+                                    AutomationProperties.Name="Таймер">
+                                <StackPanel>
+                                    <Path Width="14" Height="14" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
+                                          Data="M2,1 H12 M2,13 H12 M3,1 C3,4 4,5 7,7 C10,9 11,10 11,13 M11,1 C11,4 10,5 7,7 C4,9 3,10 3,13"/>
+                                    <TextBlock Text="Таймер" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ClockChoiceButton}" Tag="Stopwatch" Click="ClockTab_Click"
+                                    AutomationProperties.Name="Секундомер">
+                                <StackPanel>
+                                    <local:Icon Kind="Timer" Width="15" Height="15" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    <TextBlock Text="Секундомер" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Button>
+                        </local:RowList>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Grid>
 
@@ -2614,10 +3116,23 @@
             </Canvas>
         </Grid>
 
+        <Border x:Name="InlineClockRail" Height="34" Padding="1" Visibility="Collapsed" ClipToBounds="True"
+                Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Top"
+                MouseEnter="Bubble_MouseEnter" MouseLeave="Bubble_MouseLeave" LostMouseCapture="Bubble_LostMouseCapture"
+                MouseLeftButtonDown="Bubble_MouseLeftButtonDown" MouseLeftButtonUp="Bubble_MouseLeftButtonUp">
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="InlineClockScale"/>
+                    <TranslateTransform x:Name="InlineClockMove"/>
+                </TransformGroup>
+            </Border.RenderTransform>
+            <Grid x:Name="InlineClockBody" ClipToBounds="True"/>
+        </Border>
         <Border x:Name="Bubble" Width="78" Height="34" CornerRadius="17" Visibility="Collapsed"
                 Background="Transparent" Padding="1"
                 HorizontalAlignment="Center" VerticalAlignment="Top" RenderTransformOrigin="0,0"
                 MouseEnter="Bubble_MouseEnter" MouseLeave="Bubble_MouseLeave"
+                LostMouseCapture="Bubble_LostMouseCapture"
                 MouseLeftButtonDown="Bubble_MouseLeftButtonDown" MouseLeftButtonUp="Bubble_MouseLeftButtonUp">
             <Border.RenderTransform>
                 <TransformGroup>
@@ -2633,22 +3148,40 @@
                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 </Grid>
                 <Grid x:Name="BubbleTimer" Width="76" HorizontalAlignment="Left">
-                    <local:Ring x:Name="BubbleRing" Width="16" Height="16"
-                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                    <local:Digits x:Name="BubbleText" Text="25:00" FontSize="12.5" FontWeight="SemiBold"
-                                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Ring x:Name="BubbleRing" Width="16" Height="16" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="BubbleText" Text="25:00" FontSize="12.5" FontWeight="SemiBold"
+                                      VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
                 </Grid>
-                <StackPanel x:Name="BubbleShelf" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
-                            Margin="0,0,13,0">
-                    <StackPanel x:Name="BubbleWeather" Orientation="Horizontal" Margin="0,0,12,0" VerticalAlignment="Center"><StackPanel.RenderTransform><TranslateTransform X="2"/></StackPanel.RenderTransform><local:Icon x:Name="BubbleWeatherIcon" Kind="Cloud" Width="15" Height="15"/><local:Digits x:Name="BubbleWeatherDegrees" FontSize="12.5" FontWeight="SemiBold" Margin="4,0,0,0"/></StackPanel><StackPanel x:Name="BubbleShelfCount" Orientation="Horizontal"><local:Icon Kind="Tray" Width="15" Height="15" VerticalAlignment="Center"/>
-                    <local:Digits x:Name="BubbleShelfText" Text="0" FontSize="12.5" FontWeight="SemiBold"
-                                  VerticalAlignment="Center" Margin="4,0,0,0"/></StackPanel>
-                </StackPanel>
+                <Grid x:Name="BubbleAlarm" Width="86" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Icon Kind="Bell" Fill="{StaticResource Orange}" Width="14" Height="14" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="BubbleAlarmText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Orange}"
+                                      VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Grid>
+                <Grid x:Name="BubbleStopwatch" Width="86" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <local:Icon Kind="Timer" Fill="{StaticResource Orange}" Width="14" Height="14" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="BubbleStopwatchText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Orange}"
+                                      VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Grid>
+                <Grid x:Name="BubbleShelfSegment" HorizontalAlignment="Left">
+                    <StackPanel x:Name="BubbleShelf" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Margin="0,0,13,0">
+                        <StackPanel x:Name="BubbleWeather" Orientation="Horizontal" Margin="0,0,12,0" VerticalAlignment="Center"><StackPanel.RenderTransform><TranslateTransform X="2"/></StackPanel.RenderTransform><local:Icon x:Name="BubbleWeatherIcon" Kind="Cloud" Width="15" Height="15"/><local:Digits x:Name="BubbleWeatherDegrees" FontSize="12.5" FontWeight="SemiBold" Margin="4,0,0,0"/></StackPanel><StackPanel x:Name="BubbleShelfCount" Orientation="Horizontal"><local:Icon Kind="Tray" Width="15" Height="15" VerticalAlignment="Center"/>
+                        <local:Digits x:Name="BubbleShelfText" Text="0" FontSize="12.5" FontWeight="SemiBold"
+                                      VerticalAlignment="Center" Margin="4,0,0,0"/></StackPanel>
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Border>
         <Border x:Name="DiscordDetachedVoice" Width="64" Height="34" Visibility="Collapsed" Background="Transparent"
                 MouseEnter="DiscordDetachedVoiceEnter" MouseLeave="DiscordDetachedVoiceLeave"
                 MouseLeftButtonDown="DiscordDetachedVoiceDown" MouseLeftButtonUp="DiscordDetachedVoiceUp"
+                LostMouseCapture="GrabSurface_LostMouseCapture"
                 HorizontalAlignment="Center" VerticalAlignment="Top" IsHitTestVisible="False" RenderTransformOrigin="0,0">
             <Border.RenderTransform>
                 <TransformGroup>

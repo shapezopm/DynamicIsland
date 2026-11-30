@@ -2,16 +2,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using static DynamicIsland.Motion;
 
 namespace DynamicIsland;
 
 public sealed class Cover : Grid
 {
-    const double FirstScale = 0.88;
-    static readonly Duration SlideTime = Ms(460);
-
-    Border? _shown;
+    static readonly DoubleAnimation CoverSettle = MakeCoverSettle();
 
     public Cover() => RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 
@@ -23,47 +19,45 @@ public sealed class Cover : Grid
         Clip = Squircle.Of(new Rect(info.NewSize), Radius);
     }
 
-    public void Show(ImageSource? art, int direction, bool immediate = false)
+    public void Show(ImageSource? art)
     {
-        Border? old = _shown;
-        Border? next = _shown = art != null ? CreateLayer(art) : null;
-        if (immediate || !IsVisible || ActualWidth <= 0)
+        if (art is null)
         {
-            Children.Clear();
-            if (next != null) Children.Add(next);
+            Background = null;
             return;
         }
 
-        double shift = ActualWidth * (direction < 0 ? -1 : 1);
-        var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
-        if (old != null)
+        var image = new ImageBrush(art) { Stretch = Stretch.UniformToFill };
+        if (IsVisible && SystemParameters.ClientAreaAnimation)
         {
-            var leave = new DoubleAnimation(-shift, SlideTime) { EasingFunction = ease };
-            leave.Completed += (_, _) => Children.Remove(old);
-            Offset(old).BeginAnimation(TranslateTransform.XProperty, leave);
-            if (next == null) old.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(240)));
+            var shift = new TranslateTransform();
+            image.RelativeTransform = shift;
+            image.TileMode = TileMode.FlipX;
+            shift.BeginAnimation(TranslateTransform.XProperty, CoverSettle);
         }
-        if (next == null) return;
-
-        Children.Add(next);
-        if (old != null)
-        {
-            Offset(next).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(shift, 0, SlideTime) { EasingFunction = ease });
-            return;
-        }
-
-        Scale(next).AnimateScale(new DoubleAnimation(FirstScale, 1, SlideTime) { EasingFunction = ease });
-        next.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Ms(300)));
+        Background = image;
     }
 
-    static Border CreateLayer(ImageSource art) => new()
+    static DoubleAnimation MakeCoverSettle()
     {
-        Background = new ImageBrush(art) { Stretch = Stretch.UniformToFill },
-        RenderTransformOrigin = new Point(0.5, 0.5),
-        RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform() } },
-    };
+        var settle = new DoubleAnimation(0.08, 0, Motion.Ms(230))
+        {
+            EasingFunction = new OutBackEase(),
+            FillBehavior = FillBehavior.Stop,
+        };
+        settle.Freeze();
+        return settle;
+    }
 
-    static Transform Scale(Border layer) => ((TransformGroup)layer.RenderTransform).Children[0];
+    sealed class OutBackEase : EasingFunctionBase
+    {
+        protected override double EaseInCore(double progress)
+        {
+            // Anime.js outBack uses Robert Penner's back easing with 1.7 overshoot.
+            double remaining = 1 - progress;
+            return 1 - remaining * remaining * (2.7 * remaining - 1.7);
+        }
 
-    static Transform Offset(Border layer) => ((TransformGroup)layer.RenderTransform).Children[1];
+        protected override Freezable CreateInstanceCore() => new OutBackEase();
+    }
 }

@@ -30,7 +30,6 @@ sealed class Updater
     internal const long MaxAssetBytes = 256L * 1024 * 1024;
     static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30);
     static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(15);
-    static readonly TimeSpan PublicNotesTimeout = TimeSpan.FromSeconds(4);
     static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
     static readonly TimeSpan CleanUpRetry = TimeSpan.FromSeconds(1);
@@ -39,7 +38,7 @@ sealed class Updater
     {
         if (!IsRepository(repository)) throw new ArgumentException("Invalid update repository.", nameof(repository));
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases/latest");
-        request.Headers.Accept.ParseAdd("application/vnd.github.full+json");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
         bool rateLimited = response.StatusCode == HttpStatusCode.TooManyRequests
             || response.StatusCode == HttpStatusCode.Forbidden
@@ -65,28 +64,8 @@ sealed class Updater
         if (!Regex.IsMatch(tag, @"\Av?\d+(?:\.\d+){1,3}\z", RegexOptions.CultureInvariant))
             throw new InvalidDataException("Unexpected public release tag.");
 
-        Task<string?> notes = ReadPublicNotesAsync(release, token);
         object[] assets = await ReadPublicAssetsAsync(repository, tag, assetName, token).ConfigureAwait(false);
-        return JsonSerializer.Serialize(new { tag_name = tag, body_html = await notes.ConfigureAwait(false), assets });
-    }
-
-    static async Task<string?> ReadPublicNotesAsync(Uri release, CancellationToken token)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(PublicNotesTimeout);
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, release);
-            request.Headers.Accept.ParseAdd("text/html");
-            using var response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return null;
-            string page = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            return ReleaseNotes.ExtractDescription(page);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or RegexMatchTimeoutException)
-        {
-            return null;
-        }
+        return JsonSerializer.Serialize(new { tag_name = tag, assets });
     }
 
     static async Task<object[]> ReadPublicAssetsAsync(string repository, string tag, string assetName, CancellationToken token)
@@ -128,8 +107,6 @@ sealed class Updater
 
     public Version? LatestVersion { get; private set; }
 
-    public string Notes { get; private set; } = "";
-
     public int Percent { get; private set; }
 
     public long DownloadedBytes { get; private set; }
@@ -155,7 +132,6 @@ sealed class Updater
             JsonElement release = document.RootElement;
             string tag = release.GetProperty("tag_name").GetString()!;
             LatestVersion = Normalize(Version.Parse(tag.TrimStart('v')));
-            Notes = ReleaseNotes.Read(release);
             if (LatestVersion <= CurrentVersion)
             {
                 SetState(Stage.Latest);

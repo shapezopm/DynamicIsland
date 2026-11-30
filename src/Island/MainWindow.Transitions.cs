@@ -105,7 +105,7 @@ public partial class MainWindow
         FillBehavior = FillBehavior.Stop,
     };
 
-    void SlideOut(FrameworkElement view, int direction)
+    void SlideOut(FrameworkElement view, int direction, Func<bool>? isCurrent = null)
     {
         view.IsHitTestVisible = false;
         view.Effect = null;
@@ -114,7 +114,7 @@ public partial class MainWindow
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn },
         });
-        HideWhenFaded(view, Ms(150));
+        HideWhenFaded(view, Ms(150), isCurrent: isCurrent);
     }
 
     void SlideIn(FrameworkElement view, int direction)
@@ -212,13 +212,13 @@ public partial class MainWindow
     }
 
 
-    void HideWhenFaded(FrameworkElement view, Duration time, IEasingFunction? ease = null)
+    void HideWhenFaded(FrameworkElement view, Duration time, IEasingFunction? ease = null, Func<bool>? isCurrent = null)
     {
         int version = _viewTransitionVersion;
         var fade = new DoubleAnimation(view.Opacity, 0, time) { EasingFunction = ease };
         fade.Completed += (_, _) =>
         {
-            if (IsCurrent(view) || view != Shared && version != _viewTransitionVersion) return;
+            if ((isCurrent?.Invoke() ?? IsCurrent(view)) || view != Shared && version != _viewTransitionVersion) return;
             CollapseView(view);
         };
         view.BeginAnimation(OpacityProperty, fade);

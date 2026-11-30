@@ -3,68 +3,54 @@ using System.Windows.Controls;
 
 namespace DynamicIsland;
 
-// «Эффекты текста» на вкладке «Текст песен»: раскрывающийся список из четырёх стилей, без доп. настроек.
+// «Эффекты текста» на вкладке «Текст песен»: раскрывающийся список стилей.
 public partial class MainWindow
 {
     bool _lyricFxOpen;
-    bool _lyricSourceListOpen = true;
-    const double LyricSourceListHeight = 136;
+    bool _lyricFxOpening;
 
     void LyricFxRow_Click(object sender, RoutedEventArgs e) => ToggleLyricFx();
 
     void LyricFxTile_Click(object sender, RoutedEventArgs e)
     {
-        Settings.TextEffect = (LyricFx)LyricFxStrip.Children.IndexOf((UIElement)sender);
+        Settings.TextEffect = ((TextEffectPreview)((RadioButton)sender).Content).Kind;
         RefreshLyricFxPage();
         RebuildPlayerLyrics();
     }
 
     void RefreshLyricFxPage()
     {
-        int style = (int)Settings.TextEffect;
-        LyricFxText.Text = style switch
+        foreach (RadioButton tile in LyricFxStrip.Children)
         {
-            0 => "Выкл",
-            1 => "Подъём",
-            2 => "Сияние",
-            _ => "Перелив",
-        };
-        for (int i = 0; i < LyricFxStrip.Children.Count; i++)
-            ((RadioButton)LyricFxStrip.Children[i]).IsChecked = i == style;
+            bool selected = ((TextEffectPreview)tile.Content).Kind == Settings.TextEffect;
+            tile.IsChecked = selected;
+            if (selected) LyricFxText.Text = (string)tile.Tag;
+        }
     }
 
     void ToggleLyricFx()
     {
         _lyricFxOpen = !_lyricFxOpen;
-        double tilesHeight = LyricFxStrip.Height + LyricFxStrip.Margin.Top + LyricFxStrip.Margin.Bottom;
-        SlideSettingsTiles(LyricFxTiles, LyricFxChevron, tilesHeight, () => _lyricFxOpen,
-            SyncLyricsSettingsHeight);
+        _lyricFxOpening = _lyricFxOpen;
+        double height = LyricFxStrip.Height + LyricFxStrip.Margin.Top + LyricFxStrip.Margin.Bottom;
+        if (!_lyricFxOpen) SetLyricFxPreviewsRunning(false);
+        SlideSettingsTiles(LyricFxTiles, LyricFxChevron, height, () => _lyricFxOpen, onOpened: () =>
+        {
+            _lyricFxOpening = false;
+            ResumeLyricFxPreviews();
+        });
     }
 
-    void LyricFxTiles_SizeChanged(object sender, SizeChangedEventArgs e)
+    void ResumeLyricFxPreviews()
     {
-        if (e.HeightChanged) SyncLyricsSettingsHeight();
+        if (_view == View.LyricsSettings && _lyricFxOpen && !_lyricFxOpening && !_morphing)
+            SetLyricFxPreviewsRunning(true);
     }
 
-    void LyricsSourceList_Click(object sender, RoutedEventArgs e)
+    void SetLyricFxPreviewsRunning(bool running)
     {
-        _lyricSourceListOpen = !_lyricSourceListOpen;
-        SlideSettingsTiles(LyricsSourceList, LyricsSourceListChevron, LyricSourceListHeight,
-            () => _lyricSourceListOpen, SyncLyricsSettingsHeight);
+        foreach (RadioButton tile in LyricFxStrip.Children)
+            ((TextEffectPreview)tile.Content).SetRunning(running);
     }
 
-    void LyricsSourceList_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (e.HeightChanged) SyncLyricsSettingsHeight();
-    }
-
-    void SyncLyricsSettingsHeight()
-    {
-        LyricsPage.Height = PillShapes[View.LyricsSettings].Height + LyricFxTiles.Height
-            + LyricsSourceList.Height - LyricSourceListHeight;
-        if (_view != View.LyricsSettings) return;
-        UpdateTargets();
-        // Рамка следует за тем же раскрытием, что и строки, без второй анимации высоты.
-        if (!_morphing) _height.Snap(_height.Target);
-    }
 }

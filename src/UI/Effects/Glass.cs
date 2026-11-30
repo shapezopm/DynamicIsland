@@ -49,7 +49,7 @@ sealed class Glass
     Compositor? _compositor;
     DesktopWindowTarget? _target;
     IntPtr _hwnd;
-    Pane? _pill, _bubble, _oppositeBubble;
+    Pane? _pill, _bubble, _oppositeBubble, _clockRail;
 
     public Glass(Window over) => _over = over;
 
@@ -73,6 +73,8 @@ sealed class Glass
             _pill = new Pane(_compositor, backdrop);
             _bubble = new Pane(_compositor, backdrop);
             _oppositeBubble = new Pane(_compositor, backdrop);
+            _clockRail = new Pane(_compositor, backdrop);
+            root.Children.InsertAtTop(_clockRail.Visual);
             root.Children.InsertAtTop(_oppositeBubble.Visual);
             root.Children.InsertAtTop(_pill.Visual);
             root.Children.InsertAtTop(_bubble.Visual);
@@ -95,7 +97,7 @@ sealed class Glass
         _target = null;
         _compositor = null;
         _hwnd = IntPtr.Zero;
-        _pill = _bubble = _oppositeBubble = null;
+        _pill = _bubble = _oppositeBubble = _clockRail = null;
     }
 
     public void Place()
@@ -104,10 +106,11 @@ sealed class Glass
     }
 
     public void Cut((Rect Box, double Radius) pill, (Rect Box, double Radius) bubble,
-        (Rect Box, double Radius) oppositeBubble, Matrix toPixels)
+        (Rect Box, double Radius) oppositeBubble, (Rect Box, double Radius) clockRail, Matrix toPixels)
     {
         _pill?.Fit(pill, toPixels);
         _bubble?.Fit(bubble, toPixels);
         _oppositeBubble?.Fit(oppositeBubble, toPixels);
+        _clockRail?.Fit(clockRail, toPixels);
     }
 }

@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -22,6 +24,8 @@ public partial class MainWindow
     const float WheelVolumeStep = 0.02f;
 
     Grab _grab;
+    UIElement? _grabSurface;
+    bool _mouseChord;
     Point _grabStart, _pointerLast;
     double _pointerAt;
     Vector _pointerSpeed;
@@ -44,6 +48,36 @@ public partial class MainWindow
         if (_panel != Panel.None && _view != View.Message && !_weatherGesture.Active && _weatherPan is null) _collapseTimeout.Start(CollapseDelay);
     }
 
+    void Window_ContextMenuOpening(object sender, ContextMenuEventArgs e) => e.Handled = true;
+
+    void Root_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
+        if (e.LeftButton != MouseButtonState.Pressed || e.RightButton != MouseButtonState.Pressed)
+        {
+            if (_mouseChord && Mouse.Captured != Root) _mouseChord = false;
+            return;
+        }
+
+        _mouseChord = true;
+        CancelGrab();
+        _pressed = false;
+        EndCoverPress();
+        Mouse.Capture(Root);
+        UpdateTargets();
+        e.Handled = true;
+    }
+
+    void Root_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_mouseChord || e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
+        e.Handled = true;
+        if (e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed) return;
+
+        _mouseChord = false;
+        if (Mouse.Captured == Root) Root.ReleaseMouseCapture();
+    }
+
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_panel == Panel.Weather) return;
@@ -55,15 +89,23 @@ public partial class MainWindow
             _pressedCoverView = _view;
             ArtPress.Opacity = 1;
         }
-        if (_panel == Panel.None && !_ringing && Island.CaptureMouse())
-        {
-            _grab = Grab.Held;
-            _grabStart = _pointerLast = e.GetPosition(this);
-            _pointerAt = _clock.Elapsed.TotalSeconds;
-            _pointerSpeed = default;
-        }
+        if (_panel == Panel.None && !_ringing) BeginGrab(Island, e.GetPosition(this));
         if (_pressedCoverView is null) UpdateTargets();
     }
+
+    void BeginGrab(UIElement surface, Point at)
+    {
+        if (!surface.CaptureMouse()) return;
+        _grabSurface = surface;
+        _grab = Grab.Held;
+        _grabStart = _pointerLast = at;
+        _pointerAt = _clock.Elapsed.TotalSeconds;
+        _pointerSpeed = default;
+    }
+
+    Vector RecentPointerVelocity() => _clock.Elapsed.TotalSeconds - _pointerAt < PointerRestSeconds
+        ? _pointerSpeed / Math.Max(RootSize.ScaleX, MinScale)
+        : default;
 
     void Root_MouseMove(object sender, MouseEventArgs e)
     {
@@ -78,16 +120,21 @@ public partial class MainWindow
             _pointerAt = now;
         }
 
-        Vector moved = (at - _grabStart) / Math.Max(_userScale.Value, MinScale);
+        Vector moved = (at - _grabStart) / Math.Max(RootSize.ScaleX, MinScale);
+        bool detachedVoice = _grabSurface == DiscordDetachedVoice;
         if (_grab == Grab.Held)
         {
             if (Math.Abs(moved.X) < DragThreshold && Math.Abs(moved.Y) < DragThreshold) return;
             _grab = Math.Abs(moved.X) > Math.Abs(moved.Y) ? Grab.Lean : Grab.Pull;
-            EndCoverPress();
-            if (_grab == Grab.Pull) _morphing = true;
+            if (detachedVoice) _callVoicePressed = false;
+            else
+            {
+                EndCoverPress();
+                if (_grab == Grab.Pull) _morphing = true;
+            }
         }
-        if (_grab == Grab.Pull) _pull = Math.Max(moved.Y, 0);
-        else _leanDrag = moved.X;
+        if (_grab == Grab.Lean) _leanDrag = moved.X;
+        else if (!detachedVoice) _pull = Math.Max(moved.Y, 0);
         UpdateTargets();
     }
 
@@ -95,15 +142,20 @@ public partial class MainWindow
     {
         if (_panel == Panel.Weather) return;
         if (_lyricsEditorOpen || _textEntryOpen) return;
-        if (!_pressed) return;
-        _pressed = false;
-
+        bool wasPressed = _pressed;
         Grab grab = _grab;
+        if (!wasPressed && grab == Grab.None) return;
+        _pressed = false;
         bool openToastSource = EndCoverPress() == View.Toast && grab is Grab.Held or Grab.None && _view == View.Toast
             && new Rect(ArtSpot.RenderSize).Contains(e.GetPosition(ArtSpot));
         double pulled = _pull, leant = _leanDrag;
-        Vector pace = _clock.Elapsed.TotalSeconds - _pointerAt < PointerRestSeconds ? _pointerSpeed / Math.Max(_userScale.Value, MinScale) : default;
+        Vector pace = RecentPointerVelocity();
         ReleaseGrab();
+        if (!wasPressed && grab == Grab.Held)
+        {
+            UpdateTargets();
+            return;
+        }
         if (openToastSource)
         {
             e.Handled = true;
@@ -143,15 +195,15 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    void SkipByLean(double leant, double pace)
+    void SkipByLean(double leant, double pace, Spring? rebound = null)
     {
         int way = -DragDirection(leant, pace, LeanToSkip);
         if (way == 0 || !IsMediaActive) return;
 
-        RememberSkip(way);
+        RememberSkip();
         if (way > 0) _media.Next();
         else _media.Previous();
-        _leanX.Velocity = Math.Clamp(pace, -MaxThrowSpeed, MaxThrowSpeed);
+        (rebound ?? _leanX).Velocity = Math.Clamp(pace, -MaxThrowSpeed, MaxThrowSpeed) * (rebound is null ? 1 : 0.4);
     }
 
     void ToggleOpen()
@@ -170,7 +222,7 @@ public partial class MainWindow
         }
         if (_ringing || _panel != Panel.None) SelectPanel(Panel.None);
         else SelectPanel(CallMediaPrimary || !ShowsVoice && IsMediaActive ? Panel.Player
-            : ShowsVoice ? Panel.Voice : _obs.Recording ? Panel.Record : _countdown.IsActive ? Panel.Timer : Panel.Player);
+            : ShowsVoice ? Panel.Voice : _obs.Recording ? Panel.Record : CompactClockPanel(CompactClockView()));
         UpdateView();
     }
 
@@ -193,24 +245,27 @@ public partial class MainWindow
     void ReleaseGrab()
     {
         if (_grab == Grab.None) return;
-        bool dragged = _grab != Grab.Held;
+        UIElement? surface = _grabSurface;
+        bool centralDrag = surface == Island && _grab != Grab.Held;
         _grab = Grab.None;
+        _grabSurface = null;
         _pull = _leanDrag = 0;
-        if (dragged) TuneDragSprings(false);
-        Island.ReleaseMouseCapture();
+        if (centralDrag) TuneDragSprings(false);
+        surface?.ReleaseMouseCapture();
     }
 
     void CancelGrab()
     {
         if (_grab == Grab.None) return;
+        if (_grabSurface == DiscordDetachedVoice) _callVoicePressed = false;
         ReleaseGrab();
         _pressed = false;
         EndCoverPress();
     }
 
-    void Island_LostMouseCapture(object sender, MouseEventArgs e)
+    void GrabSurface_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (_grab == Grab.None) return;
+        if (_grabSurface != sender || _grabSurface is not { IsMouseCaptured: false }) return;
         CancelGrab();
         UpdateTargets();
     }
@@ -218,19 +273,19 @@ public partial class MainWindow
     void Root_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         // The city picker owns pointer input; a right click must not open the island menu.
-        if (WeatherSubpageOpen) { e.Handled = true; return; }
-        if (HasContextMenuAncestor(e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        if (WeatherSubpageOpen || IsTextInputOrigin(e.OriginalSource as DependencyObject)) return;
         CancelGrab();
         SelectPanel(_panel == Panel.Menu ? Panel.None : Panel.Menu);
         UpdateSwitches(false);
         UpdateView();
     }
 
-    internal static bool HasContextMenuAncestor(DependencyObject? origin)
+    static bool IsTextInputOrigin(DependencyObject? origin)
     {
         for (DependencyObject? current = origin; current is not null;)
         {
-            if (current is FrameworkElement { ContextMenu: not null }) return true;
+            if (current is TextBoxBase) return true;
             current = current is FrameworkContentElement content ? content.Parent
                 : current is Visual ? VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current)
                     : LogicalTreeHelper.GetParent(current);
@@ -291,7 +346,7 @@ public partial class MainWindow
         else if (_view == View.Look && LookOverflow > 0) ScrollLook(-step);
         else if (_view == View.Shelf && ShelfOverflow > 0) ScrollShelf(-step);
         else if (_view == View.Update) { if (UpdateNotesOverflow > 0) ScrollUpdateNotes(-step); }
-        else if (_view != View.DiscordPlugin) AdjustWheelVolume(Native.PhysicalTouchpadWheelDelta(e.Delta));
+        else if (_view is not (View.DiscordPlugin or View.ClockAlarm or View.ClockStopwatch or View.ClockAlarmAlert)) AdjustWheelVolume(Native.PhysicalTouchpadWheelDelta(e.Delta));
     }
 
     void AdjustWheelVolume(int delta)

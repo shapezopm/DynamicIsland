@@ -37,9 +37,12 @@ public partial class MainWindow
     void UpdateClock()
     {
         DateTime now = DateTime.Now;
-        BigClock.Text = now.ToString("HH:mm");
+        BigClock.Text = ClockTimeText(TimeOnly.FromDateTime(now));
         BigDate.Text = now.ToString("dddd, d MMMM", Russian);
         UpdateMiniIsland(now, MiniWeatherReport());
+        if (_view == View.ClockSettings && _clockSettingsPage == ClockSettingsPage.DateTime)
+            UpdateClockPreferenceTime(now);
+        UpdateClockAlarmWarnings(DateTimeOffset.Now);
     }
 
     void CheckFullscreen()

@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using ZXing;
+using ZXing.QrCode;
 
 namespace DynamicIsland;
 
@@ -21,6 +25,73 @@ public partial class MainWindow
     void QrScreen_Click(object sender, RoutedEventArgs e) => ReadQr(false);
 
     void QrArea_Click(object sender, RoutedEventArgs e) => ReadQr(true);
+
+    void QrInput_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_textEntryOpen) return;
+        e.Handled = true;
+        SetTextEntry(true, QrInput);
+    }
+
+    void QrInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && !e.IsRepeat) GenerateQr();
+        else if (e.Key == Key.Escape) SetTextEntry(false);
+        else return;
+        e.Handled = true;
+    }
+
+    void QrGenerate_Click(object sender, RoutedEventArgs e) => GenerateQr();
+
+    void QrInput_TextChanged(object sender, RoutedEventArgs e)
+    {
+        if (QrInputError is null || QrGeneratedImage is null) return;
+        QrInputError.Visibility = Visibility.Collapsed;
+        if (QrGeneratedImage.Source is null) return;
+        QrGeneratedImage.Source = null;
+        QrGeneratedImage.Visibility = Visibility.Collapsed;
+        QrView.Height = PillShapes[View.Qr].Height;
+        UpdateTargets();
+    }
+
+    void GenerateQr()
+    {
+        string text = QrInput.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            ShowQrInputError("Введите текст или ссылку");
+            SetTextEntry(true, QrInput);
+            return;
+        }
+
+        try
+        {
+            const int size = 256;
+            var writer = new BarcodeWriterPixelData
+            {
+                Format = BarcodeFormat.QR_CODE,
+                Options = new QrCodeEncodingOptions { Width = size, Height = size, Margin = 4, CharacterSet = "UTF-8" },
+            };
+            var pixels = writer.Write(text);
+            QrGeneratedImage.Source = BitmapSource.Create(pixels.Width, pixels.Height, 96, 96,
+                PixelFormats.Bgra32, null, pixels.Pixels, pixels.Width * 4);
+            QrInputError.Visibility = Visibility.Collapsed;
+            QrGeneratedImage.Visibility = Visibility.Visible;
+            QrView.Height = 446;
+            SetTextEntry(false);
+            UpdateTargets();
+        }
+        catch (Exception ex) when (ex is WriterException or ArgumentException)
+        {
+            ShowQrInputError("Сократите текст, чтобы он поместился в QR-код");
+        }
+    }
+
+    void ShowQrInputError(string text)
+    {
+        QrInputError.Text = text;
+        QrInputError.Visibility = Visibility.Visible;
+    }
 
     async void ReadQr(bool pickArea)
     {

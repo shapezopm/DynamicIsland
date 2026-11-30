@@ -5,10 +5,10 @@ namespace DynamicIsland;
 
 public partial class MainWindow
 {
-    const double CallMediaMiniWidth = 34, CallMediaTitleWidth = 164;
+    const double CallMediaMiniWidth = 34, CallMediaTitleWidth = 164, MaxCallVoiceLean = 24;
     static readonly TimeSpan CallTrackGap = TimeSpan.FromSeconds(3);
     readonly Spring _callVoiceSplit = new(0, 300, 30);
-    readonly Spring _callVoiceScale = new(1, 320, 20);
+    readonly Spring _callVoiceScale = new(1, 320, 20), _callVoiceLean = new(0, 300, 29);
     DateTime _lastCallTrackAt;
     bool _callVoiceHovered, _callVoicePressed;
 
@@ -19,7 +19,6 @@ public partial class MainWindow
     bool CallMediaMini => CallMediaPrimary && Settings.DiscordMusicState == DiscordMusicState.Mini;
     bool CallMediaTitleOnly => CallMediaPrimary && Settings.DiscordMusicState == DiscordMusicState.Compact;
     double MediaPillWidth => CallMediaMini ? CallMediaMiniWidth : CallMediaTitleOnly ? CallMediaTitleWidth : _compactMediaWidth;
-    bool WantsCallBubbleOnLeft => CallMediaPrimary;
 
     void UpdateCallVoiceTarget()
     {
@@ -38,6 +37,7 @@ public partial class MainWindow
 
         _callVoiceSplit.Target = separate && _view == View.Media && _panel == Panel.None ? 1 : 0;
         if (!separate) _callVoiceSplit.Snap(0);
+        if (_callVoiceSplit.Target == 0 && _grabSurface == DiscordDetachedVoice) CancelGrab();
     }
 
     Rect PlaceDetachedDiscordVoice(Rect pill, double radius, double scale)
@@ -53,7 +53,9 @@ public partial class MainWindow
         DiscordDetachedVoiceContent.Opacity = BubbleContentOpacity(split);
         Rect shape = SideBubbleShape(pill, radius, scale, _voiceWidth, DiscordDetachedVoice.Height, voiceScale, split, left: false,
             out double offset);
-        DiscordDetachedVoiceMove.X = offset;
+        double lean = _callVoiceLean.Value;
+        shape.Offset(lean / scale, 0);
+        DiscordDetachedVoiceMove.X = offset + lean;
         return shape;
     }
 
@@ -65,15 +67,34 @@ public partial class MainWindow
 
     void DiscordDetachedVoiceLeave(object sender, MouseEventArgs e)
     {
-        _callVoiceHovered = _callVoicePressed = false;
+        _callVoiceHovered = false;
+        if (_grabSurface != DiscordDetachedVoice) _callVoicePressed = false;
         UpdateTargets();
     }
 
     void DiscordDetachedVoiceUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        if (!_callVoicePressed) return;
+        bool open = _callVoicePressed && new Rect(DiscordDetachedVoice.RenderSize).Contains(e.GetPosition(DiscordDetachedVoice));
         _callVoicePressed = false;
+        if (_grabSurface == DiscordDetachedVoice)
+        {
+            Grab grab = _grab;
+            double leant = _leanDrag;
+            double pace = RecentPointerVelocity().X;
+            ReleaseGrab();
+            if (grab == Grab.Lean) SkipByLean(leant, pace, _callVoiceLean);
+            if (grab != Grab.Held)
+            {
+                UpdateTargets();
+                return;
+            }
+        }
+        if (!open)
+        {
+            UpdateTargets();
+            return;
+        }
         SelectPanel(Panel.Voice);
         UpdateView();
         _collapseTimeout.Start(LongCollapseDelay);
@@ -83,6 +104,7 @@ public partial class MainWindow
     {
         e.Handled = true;
         _callVoicePressed = true;
+        BeginGrab(DiscordDetachedVoice, e.GetPosition(this));
         UpdateTargets();
     }
 

@@ -27,6 +27,12 @@ public sealed class RowList : StackPanel
     public static bool GetSuppressHover(DependencyObject row) => (bool)row.GetValue(SuppressHoverProperty);
     public static void SetSuppressHover(DependencyObject row, bool value) => row.SetValue(SuppressHoverProperty, value);
 
+    public static readonly DependencyProperty HoverButtonProperty = DependencyProperty.RegisterAttached(
+        "HoverButton", typeof(ButtonBase), typeof(RowList), new PropertyMetadata(null));
+
+    public static ButtonBase? GetHoverButton(DependencyObject row) => (ButtonBase?)row.GetValue(HoverButtonProperty);
+    public static void SetHoverButton(DependencyObject row, ButtonBase value) => row.SetValue(HoverButtonProperty, value);
+
     readonly RectangleGeometry _shape = new() { RadiusX = Radius, RadiusY = Radius };
     readonly SolidColorBrush _fill = new(Colors.White) { Opacity = 0 };
     readonly LinearGradientBrush _glassFill = new(
@@ -39,6 +45,8 @@ public sealed class RowList : StackPanel
     bool _lit, _pressed;
 
     bool IsHorizontal => Orientation == Orientation.Horizontal;
+
+    public double? CellHighlightInset { get; set; }
 
     public RowList()
     {
@@ -97,11 +105,12 @@ public sealed class RowList : StackPanel
 
     void UpdateHighlight()
     {
-        ButtonBase? row = InternalChildren.OfType<ButtonBase>()
-            .FirstOrDefault(button => button.IsMouseOver && !GetSuppressHover(button));
+        UIElement? row = InternalChildren.Cast<UIElement>()
+            .FirstOrDefault(item => item.IsMouseOver && !GetSuppressHover(item) && (item is ButtonBase || GetHoverButton(item) is not null));
         if (row != null) MoveTo(row);
 
-        bool lit = row != null, pressed = row is { IsPressed: true };
+        bool lit = row != null;
+        bool pressed = row != null && (row as ButtonBase ?? GetHoverButton(row)) is { IsPressed: true };
         if (lit != _lit) _shown.Tune(lit ? 420 : 90, lit ? 41 : 19);
         if (pressed != _pressed) _squish.Tune(pressed ? 700 : 380, pressed ? 44 : 16);
         _lit = lit;
@@ -122,7 +131,7 @@ public sealed class RowList : StackPanel
         _loop.Start();
     }
 
-    void MoveTo(ButtonBase row)
+    void MoveTo(UIElement row)
     {
         Vector offset = VisualTreeHelper.GetOffset(row);
         double leading = IsHorizontal ? offset.X : offset.Y;
@@ -172,10 +181,11 @@ public sealed class RowList : StackPanel
     {
         double glass = Settings.Glass ? Math.Clamp(_glassBack.Value, 0, 1) : 0;
         bool horizontal = IsHorizontal;
-        double x = horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + GlassBackInsetX * glass;
-        double y = horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + GlassBackInsetY * glass;
+        bool fullCell = horizontal && CellHighlightInset.HasValue;
+        double x = fullCell ? CellHighlightInset.GetValueOrDefault() : horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + GlassBackInsetX * glass;
+        double y = fullCell ? 0 : horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + GlassBackInsetY * glass;
         double extent = Math.Max(_trailing.Value - _leading.Value - (horizontal ? x : y) * 2, 0);
-        _shape.RadiusX = _shape.RadiusY = horizontal ? 9 : Radius;
+        _shape.RadiusX = _shape.RadiusY = fullCell ? 11 : horizontal ? 9 : Radius;
         _shape.Rect = horizontal
             ? new Rect(_leading.Value + x, y, extent, Math.Max(ActualHeight - y * 2, 0))
             : new Rect(x, _leading.Value + y, Math.Max(ActualWidth - x * 2, 0), extent);

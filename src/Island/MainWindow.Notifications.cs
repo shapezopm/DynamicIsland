@@ -21,6 +21,9 @@ public partial class MainWindow
     void EnqueueNotification(View view, double seconds, Action present, string key,
         Func<bool>? isRelevant = null, bool force = false)
     {
+        // A track preview belongs to the compact island at the moment the track changes.
+        if (!force && view == View.Toast && _panel != Panel.None) return;
+
         var item = new PendingNotification(view, seconds, present, key, isRelevant,
             _clock.Elapsed + (view == View.Message ? MessageLifetime : NotificationLifetime));
         if (force)
@@ -49,6 +52,16 @@ public partial class MainWindow
         }
         _notifications.Add(item);
         TryShowNextNotification();
+    }
+
+    void DismissTrackPreviews()
+    {
+        _notifications.RemoveAll(item => item.View == View.Toast);
+        if (_transientView != View.Toast) return;
+
+        _transientView = null;
+        _transientTimeout.Cancel();
+        ClearActiveNotification();
     }
 
     bool TryShowNextNotification()

@@ -41,8 +41,11 @@ sealed class MediaService
     long _sessionGeneration, _trackGeneration;
 
     string _title = "", _artist = "", _album = "";
-    // A missing or undecodable thumbnail is retried by the metadata poll; after a few misses the web catalogue is asked once.
+    // The regular metadata poll remains a fallback when a player publishes art late.
     const int CoverFallbackAfter = 3;
+    static readonly TimeSpan NewTrackCoverWait = TimeSpan.FromMilliseconds(225);
+    static readonly TimeSpan CoverRetryTimeout = TimeSpan.FromMilliseconds(750);
+    static readonly int[] CoverRetryDelays = [100, 200, 400, 650];
     string _coverKey = "", _coverFallbackKey = "", _coverFailure = "";
     byte[]? _thumbnailHash;
     int _coverAttempts;
@@ -296,6 +299,7 @@ sealed class MediaService
             _sessionGeneration++;
             _refreshVersion++;
             _seekVersion++;
+            _coverFallbackKey = "";
         }
         else ResetSessionState();
 
@@ -315,6 +319,8 @@ sealed class MediaService
         _trackGeneration++;
         _refreshVersion++;
         _title = _artist = _album = "";
+        _coverKey = _coverFallbackKey = _coverFailure = "";
+        _coverAttempts = 0;
         _thumbnailHash = null;
         _noTimeline = _barSearched = false;
         ResetTrackTiming();
@@ -504,45 +510,101 @@ sealed class MediaService
             string title = properties.Title ?? "";
             string artist = properties.Artist ?? "", album = properties.AlbumTitle ?? "";
             LogMeta(title, artist, album);
-            bool sameTrack = (title, artist, album) == (_title, _artist, _album);
-            string coverKey = title + "\n" + artist + "\n" + album;
-            if (coverKey != _coverKey)
-                (_coverKey, _coverAttempts, _coverFailure, _thumbnailHash) = (coverKey, 0, "", null);
-            // Обложку перезагружаем только при смене трека, если её нет или если вызов сам её запросил.
-            // Фоновый опрос метаданных (refreshCover: false) не должен пересоздавать картинку: это даёт анимацию «уезжает и возвращается».
-            (ImageSource? art, Color[] palette, byte[]? hash) = (null, CoverPalette.Plain, null);
-            bool coverWanted = refreshCover || !sameTrack || Art is null;
-            if (!sameTrack)
-            {
-                UpdateTrackMetadata(title, artist, album);
-                Art = null;
-                Palette = CoverPalette.Plain;
-                ReadPlayback();
-                ReadTimeline();
-                Changed?.Invoke();
-                if (version != _refreshVersion) return;
-            }
-            if (properties.Thumbnail != null && coverWanted)
-            {
-                (art, palette, hash) = await LoadCoverAsync(properties.Thumbnail, coverKey);
-                if (version != _refreshVersion) return;
-            }
-            if (art is null && coverWanted) _coverAttempts++;
-
-            if (art != null)
-            {
-                Art = art;
-                Palette = palette;
-                _thumbnailHash = hash;
-            }
-            if (Art is null && _coverAttempts >= CoverFallbackAfter && Settings.Lyrics && title.Length > 0)
-                _ = LoadFallbackCoverAsync(title, artist, coverKey);
+            await ApplyTrackPropertiesAsync(title, artist, album, version, refreshCover,
+                properties.Thumbnail is { } thumbnail ? key => LoadCoverAsync(thumbnail, key) : null);
         }
         catch (Exception ex)
         {
             App.Log(ex);
+            if (version == _refreshVersion) PublishTrackProperties();
+        }
+    }
+
+    async Task ApplyTrackPropertiesAsync(string title, string artist, string album, int version, bool refreshCover,
+        Func<string, Task<(ImageSource? Art, Color[] Palette, byte[]? Hash)>>? loadCover)
+    {
+        bool newTrack = (title, artist, album) != (_title, _artist, _album);
+        string key = title + "\n" + artist + "\n" + album;
+        // Polling an unchanged track must not replace its cover unless it is missing.
+        bool coverWanted = refreshCover || newTrack || Art is null;
+        var pendingCover = coverWanted ? loadCover?.Invoke(key) : null;
+        if (newTrack && pendingCover is { IsCompleted: false })
+            await Task.WhenAny(pendingCover, Task.Delay(NewTrackCoverWait));
+        if (version != _refreshVersion) return;
+
+        bool publishedWhileLoading = newTrack && pendingCover is { IsCompleted: false };
+        if (newTrack)
+        {
+            UpdateTrackMetadata(title, artist, album);
+            (_coverKey, _coverFallbackKey, _coverAttempts, _coverFailure) = (key, "", 0, "");
+            if (publishedWhileLoading)
+            {
+                (Art, Palette, _thumbnailHash) = (null, CoverPalette.Plain, null);
+                StartCoverRetry(title, artist, album, key);
+                PublishTrackProperties();
+            }
         }
 
+        if (coverWanted)
+        {
+            (ImageSource? art, Color[] palette, byte[]? hash) = pendingCover is null
+                ? (null, CoverPalette.Plain, null) : await pendingCover;
+            if (version != _refreshVersion) return;
+            if (publishedWhileLoading ? Art is null && art is not null : art is not null || newTrack)
+                (Art, Palette, _thumbnailHash) = (art, palette, hash);
+            if (art is null) _coverAttempts++;
+        }
+        if (newTrack && !publishedWhileLoading && Art is null)
+            StartCoverRetry(title, artist, album, key);
+        if (Art is null && _coverAttempts >= CoverFallbackAfter && Settings.Lyrics && title.Length > 0)
+            _ = LoadFallbackCoverAsync(title, artist, key, _sessionGeneration, _trackGeneration);
+        PublishTrackProperties();
+    }
+
+    void StartCoverRetry(string title, string artist, string album, string key)
+    {
+        if (_session is { } session && title.Length > 0)
+            _ = RetryCoverAsync(session, (title, artist, album), key, _sessionGeneration, _trackGeneration);
+    }
+
+    async Task RetryCoverAsync(Session session, (string Title, string Artist, string Album) track, string key,
+        long sessionGeneration, long trackGeneration)
+    {
+        CancellationToken token = _watchCts.Token;
+        try
+        {
+            foreach (int delay in CoverRetryDelays)
+            {
+                await Task.Delay(delay, token);
+                if (!StillMissing()) return;
+
+                try
+                {
+                    var properties = await session.TryGetMediaPropertiesAsync().AsTask(token).WaitAsync(CoverRetryTimeout, token);
+                    if (!StillMissing()) return;
+                    if ((properties.Title ?? "", properties.Artist ?? "", properties.AlbumTitle ?? "") != track
+                        || properties.Thumbnail is not { } thumbnail) continue;
+
+                    var cover = await LoadCoverAsync(thumbnail, key).WaitAsync(CoverRetryTimeout, token);
+                    if (!StillMissing()) return;
+                    if (cover.Art is null) continue;
+
+                    (Art, Palette, _thumbnailHash) = cover;
+                    Changed?.Invoke();
+                    return;
+                }
+                catch (TimeoutException) { }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { LogCoverFailure(key, ex); }
+
+        bool StillMissing() => !token.IsCancellationRequested && sessionGeneration == _sessionGeneration
+            && trackGeneration == _trackGeneration && Art is null;
+    }
+
+    void PublishTrackProperties()
+    {
         ReadPlayback();
         ReadTimeline();
         Changed?.Invoke();
@@ -554,7 +616,7 @@ sealed class MediaService
         {
             using var source = await thumbnail.OpenReadAsync();
             using var stream = source.AsStreamForRead();
-            var buffer = new MemoryStream();
+            using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer);
             if (buffer.Length == 0)
             {
@@ -563,7 +625,7 @@ sealed class MediaService
             }
             buffer.Position = 0;
             byte[] hash = SHA256.HashData(buffer);
-            if (key == _coverKey && Art is { } current && _thumbnailHash is { } previous && hash.AsSpan().SequenceEqual(previous))
+            if (Art is { } current && _thumbnailHash is { } previous && hash.AsSpan().SequenceEqual(previous))
                 return (current, Palette, previous);
             buffer.Position = 0;
             var (art, palette) = await Task.Run(() => CoverPalette.Decode(buffer));
@@ -585,17 +647,17 @@ sealed class MediaService
         App.Log(new InvalidOperationException("Cover thumbnail failed for \"" + key.Replace('\n', '|') + "\".", ex));
     }
 
-    async Task LoadFallbackCoverAsync(string title, string artist, string key)
+    async Task LoadFallbackCoverAsync(string title, string artist, string key, long sessionGeneration, long trackGeneration)
     {
         if (key == _coverFallbackKey) return;
         _coverFallbackKey = key;
         try
         {
             using MemoryStream? image = await CoverFallback.FindAsync(title, artist);
-            if (image is null || key != _coverKey || Art != null || IsEmptyYouTubePage) return;
+            if (image is null || !StillCurrent()) return;
             (ImageSource art, Color[] palette) = await Task.Run(() => CoverPalette.Decode(image));
             // Back on the UI thread; the track may have changed while the picture was downloading.
-            if (key != _coverKey || Art != null || IsEmptyYouTubePage) return;
+            if (!StillCurrent()) return;
             Art = art;
             Palette = palette;
             Changed?.Invoke();
@@ -605,6 +667,9 @@ sealed class MediaService
         {
             App.Log(ex);
         }
+
+        bool StillCurrent() => sessionGeneration == _sessionGeneration && trackGeneration == _trackGeneration
+            && key == _coverKey && Art is null && !IsEmptyYouTubePage;
     }
 
     bool ReadPlayback()

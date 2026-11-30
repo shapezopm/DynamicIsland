@@ -8,37 +8,45 @@ namespace DynamicIsland;
 sealed class TextEffectPreview : FrameworkElement
 {
     static readonly string[] Lines = ["Свет живёт", "внутри меня"];
-    const double FontSize = 10.5, LineHeight = 14, FrameSeconds = 1.0 / 60;
-    const double SweepSeconds = 1.2, FadeSeconds = 0.32, PauseSeconds = 0.18;
-    const double LineSeconds = SweepSeconds + FadeSeconds + PauseSeconds;
+    const double FontSize = 10.5, LineHeight = 13, LineSeconds = 1.2, HoldSeconds = 0.35;
     const int Strength = 2;
 
     readonly FrameLoop _loop;
-    double _time;
+    FormattedText[][]? _letters;
+    double[][]? _shades;
+    double[]? _widths;
+    double _dpi, _time;
+    Color _accent;
 
     public TextEffectPreview()
     {
-        _loop = new FrameLoop(Advance, FrameSeconds);
+        _loop = new FrameLoop(Advance);
         IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
         {
-            _time = 0;
-            if (IsVisible && Kind != LyricFx.Off)
-            {
-                InvalidateVisual();
-                _loop.Start();
-            }
-            else _loop.Stop();
+            if (!IsVisible) SetRunning(false);
         };
     }
 
     public LyricFx Kind { get; set; }
 
+    internal void SetRunning(bool running)
+    {
+        if (running && IsVisible && Kind != LyricFx.Off && SystemParameters.ClientAreaAnimation)
+            _loop.Start();
+        else
+        {
+            _loop.Stop();
+            _time = 0;
+        }
+        InvalidateVisual();
+    }
+
     bool Advance(double dt)
     {
-        _time = (_time + dt) % (Lines.Length * LineSeconds);
+        _time = (_time + dt) % (Lines.Length * LineSeconds + HoldSeconds);
         InvalidateVisual();
-        return IsVisible && Kind != LyricFx.Off;
+        return true;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -46,29 +54,42 @@ sealed class TextEffectPreview : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w <= 0 || h <= 0) return;
 
-        var face = new Typeface((FontFamily)GetValue(TextElement.FontFamilyProperty), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         Brush plain = Kind == LyricFx.Off ? (Brush)FindResource("Dim") : Brushes.White;
-        for (int line = 0; line < Lines.Length; line++)
+        if (_letters is null || _dpi != dpi)
+        {
+            var face = new Typeface((FontFamily)GetValue(TextElement.FontFamilyProperty),
+                FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            _letters = Lines.Select(line => line.Select(letter => new FormattedText(letter.ToString(),
+                CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, FontSize, plain, dpi)).ToArray()).ToArray();
+            _widths = _letters.Select(line => line.Sum(letter => letter.WidthIncludingTrailingWhitespace)).ToArray();
+            _shades = _letters.Select(line => new double[line.Length]).ToArray();
+            _dpi = dpi;
+        }
+
+        Color accent = LyricFxPaint.Accent(this);
+        bool accentChanged = accent != _accent;
+        _accent = accent;
+        for (int line = 0; line < _letters.Length; line++)
         {
             double top = (h - Lines.Length * LineHeight) / 2 + line * LineHeight;
-            double elapsed = _time - line * LineSeconds;
-            bool active = elapsed >= 0 && elapsed < SweepSeconds + FadeSeconds;
-            var letters = Lines[line].Select(letter => new FormattedText(letter.ToString(), CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight, face, FontSize, plain, dpi)).ToArray();
-            double total = letters.Sum(letter => letter.WidthIncludingTrailingWhitespace);
-            double left = (w - total) / 2;
-            // Одна строка за раз: проход слева направо, затухание, затем переход к следующей.
-            double front = Math.Min(elapsed / SweepSeconds, 1);
-            double fade = 1 - Math.Clamp((elapsed - SweepSeconds) / FadeSeconds, 0, 1);
+            double front = _time / LineSeconds - line;
+            bool active = _loop.Running && front >= 0 && (front < 1 || Kind == LyricFx.Shimmer);
+            FormattedText[] letters = _letters[line];
+            double[] shades = _shades![line];
+            double left = (w - _widths![line]) / 2;
             for (int i = 0; i < letters.Length; i++)
             {
                 LyricFxFrame frame = LyricFxPlan.Sample(Kind, Strength, _time,
                     LyricFxPlan.Letter(front, (i + 0.5) / letters.Length, letters.Length, 1, i), active);
                 Point at = new(left + frame.X, top + frame.Y);
                 FormattedText letter = letters[i];
-                double shade = Math.Max(frame.Shade, frame.Glow * 0.65) * fade;
-                if (shade > 0) letter.SetForegroundBrush(LyricFxPaint.LetterBrush(this, shade));
+                double shade = Math.Max(frame.Shade, frame.Glow * 0.65);
+                if (shade != shades[i] || shade > 0 && accentChanged)
+                {
+                    letter.SetForegroundBrush(shade > 0 ? LyricFxPaint.LetterBrush(this, shade) : plain);
+                    shades[i] = shade;
+                }
                 dc.DrawText(letter, at);
                 left += letter.WidthIncludingTrailingWhitespace;
             }

@@ -38,6 +38,7 @@ public sealed class Toggle : FrameworkElement
     {
         _loop = new FrameLoop(Advance);
         Loaded += (_, _) => AttachToRow();
+        Unloaded += (_, _) => DetachFromRow();
     }
 
     public void Set(bool on, bool animate)
@@ -70,6 +71,24 @@ public sealed class Toggle : FrameworkElement
             row.LostMouseCapture += OnRowLostCapture;
             return;
         }
+    }
+
+    void DetachFromRow()
+    {
+        if (_row is { } row)
+        {
+            RowPressed.RemoveValueChanged(row, OnRowPressedChanged);
+            row.PreviewMouseLeftButtonDown -= OnRowDown;
+            row.PreviewMouseMove -= OnRowMove;
+            row.PreviewMouseLeftButtonUp -= OnRowUp;
+            row.LostMouseCapture -= OnRowLostCapture;
+            _row = null;
+        }
+        _down = _held = _dragging = false;
+        _loop.Stop();
+        _share.Tune(520, 30);
+        Set(_on, false);
+        _press.Snap(0);
     }
 
     void OnRowPressedChanged(object? sender, EventArgs e)

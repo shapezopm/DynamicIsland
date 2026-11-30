@@ -133,20 +133,20 @@ public partial class MainWindow
         if (frozen && wasFrozen && sameLine) return;
         _compactLyricsFrozen = frozen;
 
-        string title = _media.HasTrack ? _media.Name : "";
-        string artist = _media.Artist?.Trim() ?? "";
+        string title = _media.HasTrack ? CleanCompactTrackLabel(_media.Name) : "";
+        string artist = CleanCompactTrackLabel(_media.Artist);
         if (!CallMediaTitleOnly && title.Length > 0 && artist.Length > 0) title = $"{artist} - {title}";
         string text = index < 0 ? "" : lines[index].Text;
         TimeSpan? end = TimedLineEnd(lines, index, _compactFinal, candidateDuration);
         double seconds = end is { } until ? (until.Ticks - (double)at.Ticks) / TimeSpan.TicksPerSecond : 0;
         (string shown, bool named) = CompactCaption(text, title);
-        if (!sameLine || named != _lyricShowsTitle || named && title != _lyricTitle)
+        if (!sameLine || frozen != wasFrozen || named != _lyricShowsTitle || named && title != _lyricTitle)
         {
             if (!snap && !frozen && !wasFrozen && _lyricIndex >= 0 && ReferenceEquals(lines, _lyricLines)
                 && at >= TimedLineEnd(_lyricLines, _lyricIndex, _compactFinal, candidateDuration))
                 _lyricBlock.CompleteShimmer();
             ShowLyric(shown, named ? double.PositiveInfinity : seconds, snap || frozen || wasFrozen, named,
-                immediate: frozen || wasFrozen);
+                immediate: frozen || wasFrozen, frozen: frozen, freezeChanged: frozen != wasFrozen);
         }
 
         _lyricLines = lines;
@@ -165,12 +165,16 @@ public partial class MainWindow
     internal static (string Text, bool Named) CompactCaption(string lyric, string title) =>
         string.IsNullOrWhiteSpace(lyric) ? (title, true) : (lyric, false);
 
+    static string CleanCompactTrackLabel(string value) =>
+        string.Concat(value.Where(c => c is not ('\u00AD' or '\u200B' or '\u2060' or '\uFEFF')
+            && !char.IsControl(c))).Trim();
+
     bool _compactCaptionTitleOnly;
 
-    void ShowLyric(string text, double seconds, bool snap, bool named, bool immediate)
+    void ShowLyric(string text, double seconds, bool snap, bool named, bool immediate, bool frozen, bool freezeChanged)
     {
         CompactLyric old = _lyricBlock;
-        if (old.IsEntered && text == old.Text && _compactCaptionTitleOnly == CallMediaTitleOnly
+        if (!freezeChanged && old.IsEntered && text == old.Text && _compactCaptionTitleOnly == CallMediaTitleOnly
             && (text.Length == 0 || (named && _lyricShowsTitle))) return;
         CompactLyric next = old == LyricA ? LyricB : LyricA;
 
@@ -189,7 +193,7 @@ public partial class MainWindow
         CentreLyrics();
         double box = next.IslandWidth - LyricInset;
         double overflow = width - (box - 2 * LyricFadeEdge);
-        DoubleAnimationUsingKeyFrames? scroll = named && overflow > 0 ? CreateLyricScroll(overflow, seconds) : null;
+        DoubleAnimationUsingKeyFrames? scroll = named && !frozen && overflow > 0 ? CreateLyricScroll(overflow, seconds) : null;
 
         next.Offset.X = overflow > 0 ? LyricFadeEdge : (box - width) / 2;
         next.Enter(immediate);
@@ -212,10 +216,8 @@ public partial class MainWindow
 
     void CentreLyrics()
     {
-        MediaView.UpdateLayout();
-        double boxLeft = VisualTreeHelper.GetOffset(MediaView).X + VisualTreeHelper.GetOffset(LyricBox).X;
-        LyricA.Centring.X = (HostWidth - LyricA.IslandWidth) / 2 + LyricBox.Margin.Left - boxLeft;
-        LyricB.Centring.X = (HostWidth - LyricB.IslandWidth) / 2 + LyricBox.Margin.Left - boxLeft;
+        LyricA.Centring.X = (MediaView.Width - LyricA.IslandWidth) / 2;
+        LyricB.Centring.X = (MediaView.Width - LyricB.IslandWidth) / 2;
     }
 
     void AdvanceCompactLyric()
@@ -324,7 +326,7 @@ public partial class MainWindow
             || at < TimedLineEnd(lines, index, _playerFinal, candidateDuration));
         if (index >= 0)
             _playerRows[index].Row.SetPlaybackState(current: true, active: lineLive && _media.IsPlaying);
-        if (!frozen && (changedMode || lineLive && _media.IsPlaying && Settings.TextEffect is (LyricFx.Lift or LyricFx.Glow)))
+        if (!frozen && (changedMode || lineLive && _media.IsPlaying && Settings.TextEffect == LyricFx.Glow))
             StirLyrics();
         if (index == _playerIndex && !snap) return;
 
