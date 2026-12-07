@@ -49,12 +49,14 @@ public partial class MainWindow
 
     void OnMediaChanged()
     {
+        RefreshIntegrationPlayback();
         if (HoldingCallTrack)
         {
             UpdateView();
             return;
         }
-        if (_view == View.MediaBig) RefreshSoundCloudHeart();
+        if (_view == View.MediaBig || _browserLikes?.Connected == true)
+            RefreshTrackHeart();
         string title = _media.HasTrack ? _media.Name : "";
         var identity = (title, _media.Artist, _media.Album, _media.Source);
         bool newTrack = title.Length > 0 && identity != _lastTrack;
@@ -62,7 +64,8 @@ public partial class MainWindow
 
         bool asked = _clock.Elapsed.TotalSeconds - _sourceSwitchedAt < SkipMemorySeconds;
         string source = _media.Source;
-        if (newTrack || source != _source) SourceApp.Prepare(source, _media.Title, _media.Artist);
+        if ((newTrack || source != _source) && _view is View.MediaBig or View.Toast)
+            SourceApp.Prepare(source, _media.Title, _media.Artist);
         bool turned = source != _source && asked;
         if (source != _source) _sourceName = asked ? SourceApp.Name(source) : "";
         else if (newTrack && !asked) _sourceName = "";
@@ -173,6 +176,8 @@ public partial class MainWindow
     {
         Color color = Settings.SeekAccent ?? _media.Accent;
         SoundCloudHeartFill.Color = color;
+        SeekGlowPreview.Tint(color);
+        SeekReliefPreview.Tint(color);
         bool colorChanged = LyricFxPaint.Outline != color;
         LyricFxPaint.Outline = color;
         LyricA.SetAccent(color);
@@ -252,6 +257,15 @@ public partial class MainWindow
     {
         if (!MediaSpots.TryGetValue(view, out spot)) return false;
         if (view == View.Media && CallMediaMini) spot = spot with { CoverLeft = 6 };
+        if (view == View.MediaBig)
+        {
+            Point cover = PlayerLayoutOffset("cover"), bars = PlayerLayoutOffset("equalizer");
+            spot = spot with
+            {
+                CoverLeft = spot.CoverLeft + cover.X, CoverTop = spot.CoverTop + cover.Y,
+                BarsRight = spot.BarsRight - bars.X, BarsCenterY = spot.BarsCenterY + bars.Y,
+            };
+        }
         return true;
     }
 
@@ -314,12 +328,26 @@ public partial class MainWindow
 
     async Task OpenMediaSourceAsync()
     {
-        string source = _media.Source, title = _media.Title, artist = _media.Artist;
+        var track = _media.Snapshot;
+        bool playing = _media.IsPlaying;
         try
         {
             // Let WPF render the end of the press before handing focus to another window.
             await Dispatcher.Yield(DispatcherPriority.Loaded);
-            await SourceApp.BringToFrontAsync(source, title, artist);
+            if (!track.SameIdentity(_media.Snapshot)) return;
+            var known = track.SameIdentity(_likeSnapshot) ? _likeTarget?.Browser : null;
+            bool browser = known is not null || SourceApp.IsBrowserSource(track.SourceApp);
+            if (browser && _browserLikes is { Connected: true } bridge)
+            {
+                Task showWindow = SourceApp.ShowBrowserWindowAsync(track.SourceApp);
+                Task findWithWindows = SourceApp.BringToFrontAsync(track.SourceApp, track.Title, track.Artist, tabOnly: true);
+                Task<bool> findWithExtension = bridge.FocusMediaTabAsync(track, playing, known, CancellationToken.None);
+                await Task.WhenAll(showWindow, findWithWindows, findWithExtension);
+                App.Log($"media navigation: extension tab confirmed={await findWithExtension}, known={known is not null}");
+                return;
+            }
+            if (track.SameIdentity(_media.Snapshot))
+                await SourceApp.BringToFrontAsync(track.SourceApp, track.Title, track.Artist);
         }
         catch (Exception failure) { App.Log(failure); }
     }

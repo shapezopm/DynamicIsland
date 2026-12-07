@@ -1,0 +1,236 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace DynamicIsland;
+
+sealed class BrowserLikes : IDisposable
+{
+    const int Port = 47616;
+    const string Path = "/music/";
+    const string SpotifyPath = "/music/spotify-desktop/";
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    readonly CancellationTokenSource _stop = new();
+    readonly HttpListener _listener = new();
+    readonly byte[] _secret;
+    readonly byte[] _spotifySecret;
+    readonly ConcurrentDictionary<Guid, Connection> _connections = new();
+
+    internal sealed record Track(string Service, string Key, int Tab, bool? Liked, bool Playing, string? Blocked)
+    {
+        internal Guid ConnectionId { get; init; }
+        public bool Focused { get; init; }
+        public string? NavigationError { get; init; }
+    }
+
+    sealed class Connection(WebSocket socket, bool spotifyDesktop)
+    {
+        internal bool SpotifyDesktop { get; } = spotifyDesktop;
+        internal WebSocket Socket { get; } = socket;
+        internal Guid Id { get; } = Guid.NewGuid();
+        internal SemaphoreSlim SendLock { get; } = new(1, 1);
+        internal ConcurrentDictionary<string, TaskCompletionSource<Track?>> Requests { get; } = new();
+    }
+
+    internal BrowserLikes(string code)
+    {
+        _secret = Convert.FromHexString(code);
+        _spotifySecret = HMACSHA256.HashData(_secret, "spotify-desktop"u8);
+        _listener.Prefixes.Add($"http://127.0.0.1:{Port}{Path}");
+    }
+
+    internal bool Connected => _connections.Values.Any(connection => !connection.SpotifyDesktop);
+    internal bool SpotifyConnected => _connections.Values.Any(connection => connection.SpotifyDesktop);
+    internal event Action? Changed;
+
+    internal void Start()
+    {
+        _listener.Start();
+        _ = Task.Run(() => ListenAsync(_stop.Token));
+    }
+
+    async Task ListenAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            HttpListenerContext context;
+            try { context = await _listener.GetContextAsync(); }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { return; }
+            _ = ServeAsync(context, token);
+        }
+    }
+
+    async Task ServeAsync(HttpListenerContext context, CancellationToken token)
+    {
+        string origin = context.Request.Headers["Origin"] ?? "";
+        string? path = context.Request.Url?.AbsolutePath;
+        bool spotifyDesktop = path == SpotifyPath && origin is "https://xpui.app.spotify.com" or "https://open.spotify.com";
+        bool browser = path == Path && (origin.StartsWith("chrome-extension://", StringComparison.Ordinal)
+                || origin.StartsWith("moz-extension://", StringComparison.Ordinal));
+        if (!context.Request.IsWebSocketRequest || !(spotifyDesktop || browser))
+        {
+            context.Response.StatusCode = 403;
+            context.Response.Close();
+            return;
+        }
+
+        Connection? connection = null;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+            var buffer = new byte[8192];
+            string? nonce = await ReceiveAsync(socket, buffer, timeout.Token);
+            if (nonce is not { Length: 64 } || !nonce.All(Uri.IsHexDigit)) return;
+            string challenge = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            byte[] secret = spotifyDesktop ? _spotifySecret : _secret;
+            await SendAsync(socket, new { challenge, proof = Proof(secret, "server", nonce + challenge) }, timeout.Token);
+            string expected = Proof(secret, "client", nonce + challenge);
+            string? actual = await ReceiveAsync(socket, buffer, timeout.Token);
+            if (actual is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual)))
+                return;
+
+            var candidate = new Connection(socket, spotifyDesktop);
+            await candidate.SendLock.WaitAsync(timeout.Token);
+            try
+            {
+                connection = candidate;
+                await SendAsync(socket, new { ready = true }, timeout.Token);
+                _connections.TryAdd(candidate.Id, candidate);
+            }
+            finally { candidate.SendLock.Release(); }
+            Changed?.Invoke();
+
+            while (await ReceiveAsync(socket, buffer, token) is { } message)
+            {
+                if (message == "ping") continue;
+                using var result = JsonDocument.Parse(message);
+                var root = result.RootElement;
+                if (root.TryGetProperty("id", out var id) && id.GetString() is { } key
+                    && connection.Requests.TryGetValue(key, out var pending))
+                {
+                    var track = root.TryGetProperty("track", out var data) && data.ValueKind == JsonValueKind.Object
+                        ? data.Deserialize<Track>(Json) : null;
+                    pending.TrySetResult(track is null ? null : track with { ConnectionId = connection.Id });
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or HttpListenerException
+            or IOException or JsonException or InvalidOperationException or ObjectDisposedException) { }
+        finally
+        {
+            if (connection is not null)
+            {
+                _connections.TryRemove(connection.Id, out _);
+                foreach (var request in connection.Requests.Values) request.TrySetResult(null);
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    static string Proof(byte[] secret, string role, string nonce) =>
+        Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"{role}:{nonce}")));
+
+    internal async Task<Track?> ReadAsync(TrackSnapshot snapshot, bool playing, Track? target, bool? liked, CancellationToken token)
+    {
+        if (target is not null)
+            return _connections.TryGetValue(target.ConnectionId, out var owner)
+                ? await RequestAsync(owner, snapshot, playing, target, liked, token) : null;
+
+        bool spotifyDesktop = SourceApp.DesktopMusicService(snapshot.SourceApp) == "Spotify";
+        var matches = (await Task.WhenAll(_connections.Values.Where(connection => connection.SpotifyDesktop == spotifyDesktop).Select(connection =>
+                RequestAsync(connection, snapshot, playing, null, null, token))))
+            .OfType<Track>().ToArray();
+        var active = playing ? matches.Where(match => match.Playing).ToArray() : [];
+        var matchingPlayback = active.Length > 0 ? active : matches;
+        var ready = matchingPlayback.Where(match => match.Blocked is null).ToArray();
+        var pool = ready.Length > 0 ? ready : matchingPlayback;
+        return pool.Length == 1 ? pool[0] : null;
+    }
+
+    internal async Task<bool> FocusMediaTabAsync(TrackSnapshot snapshot, bool playing, Track? known, CancellationToken token)
+    {
+        if (known is not null && _connections.TryGetValue(known.ConnectionId, out var knownOwner)
+            && !knownOwner.SpotifyDesktop)
+        {
+            var selected = await RequestAsync(knownOwner, snapshot, playing, known, null, token, "focus-tab");
+            if (selected is { Focused: true }) return true;
+            if (selected is not null)
+            {
+                App.Log("media navigation: " + (selected.NavigationError ?? "extension did not acknowledge tab activation"));
+                if (selected.NavigationError != "tab-or-track-not-matched") return false;
+            }
+        }
+
+        var candidates = (await Task.WhenAll(_connections.Values.Where(connection => !connection.SpotifyDesktop)
+            .Select(connection => RequestAsync(connection, snapshot, playing, null, null, token, "find-tab"))))
+            .OfType<Track>().ToArray();
+        var active = playing ? candidates.Where(track => track.Playing).ToArray() : [];
+        var pool = active.Length > 0 ? active : candidates;
+        if (pool.Length != 1 || !_connections.TryGetValue(pool[0].ConnectionId, out var owner)) return false;
+        var result = await RequestAsync(owner, snapshot, playing, pool[0], null, token, "focus-tab");
+        if (result?.NavigationError is { } error) App.Log("media navigation: " + error);
+        return result is { Focused: true };
+    }
+
+    internal bool CanReach(Track track) => _connections.ContainsKey(track.ConnectionId);
+
+    async Task<Track?> RequestAsync(Connection connection, TrackSnapshot snapshot, bool playing, Track? target, bool? liked,
+        CancellationToken token, string? action = null)
+    {
+        var pending = new TaskCompletionSource<Track?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string id = Guid.NewGuid().ToString("N");
+        connection.Requests[id] = pending;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(target is null ? 1.5 : 3.5));
+        try
+        {
+            await connection.SendLock.WaitAsync(timeout.Token);
+            try
+            {
+                await SendAsync(connection.Socket, new
+                {
+                    id, snapshot.Title, snapshot.Artist, playing,
+                    duration = snapshot.Duration.CanMatch ? snapshot.Duration.Value.TotalSeconds : 0,
+                    target, liked, action
+                }, timeout.Token);
+            }
+            finally { connection.SendLock.Release(); }
+            var result = await pending.Task.WaitAsync(timeout.Token);
+            return target is not null && result is not null
+                && (target.Service != result.Service || target.Key != result.Key || target.Tab != result.Tab) ? null : result;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally { connection.Requests.TryRemove(id, out _); }
+    }
+
+    static Task SendAsync(WebSocket socket, object value, CancellationToken token) =>
+        socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(value, Json)), WebSocketMessageType.Text, true, token);
+
+    static async Task<string?> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken token)
+    {
+        int length = 0;
+        while (length < buffer.Length)
+        {
+            var result = await socket.ReceiveAsync(buffer.AsMemory(length), token);
+            if (result.MessageType != WebSocketMessageType.Text) return null;
+            length += result.Count;
+            if (result.EndOfMessage) return Encoding.UTF8.GetString(buffer, 0, length);
+        }
+        return null;
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _listener.Close();
+    }
+}

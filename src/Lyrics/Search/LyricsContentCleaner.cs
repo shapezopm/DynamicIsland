@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace DynamicIsland;
@@ -20,12 +21,23 @@ internal static class LyricsContentCleaner
     internal static string Credits(string text)
     {
         string[] rows = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        string[] found = rows.Where(IsCredit).Take(3)
-            .Select(row => row.Trim().TrimStart('﻿').Trim())
-            .Select(row => row.Length > 120 ? row[..120] + "…" : row)
-            .ToArray();
+        var found = rows.Where(IsCredit).Select(row =>
+            {
+                string clean = row.Trim().TrimStart('\uFEFF').Trim();
+                int separator = clean.IndexOfAny([':', '：']);
+                return (Role: clean[..separator].TrimEnd(), Value: clean[(separator + 1)..].Trim());
+            })
+            .GroupBy(credit => CreditKey(credit.Value), StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .Select(group => string.Join(" / ", group.Select(credit => credit.Role)
+                .Distinct(StringComparer.OrdinalIgnoreCase)) + ": " + group.First().Value)
+            .Select(row => row.Length > 120 ? row[..120] + "…" : row);
         return string.Join(" · ", found);
     }
+
+    static string CreditKey(string value) =>
+        string.Join(' ', value.Normalize(NormalizationForm.FormKC).TrimEnd(':', '：')
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     internal static LyricsService.Line[] Lines(LyricsService.Line[] lines)
     {

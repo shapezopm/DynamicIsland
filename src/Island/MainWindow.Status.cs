@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using static DynamicIsland.Motion;
@@ -33,6 +34,7 @@ public partial class MainWindow
     Rect _fullscreenScreen;
     bool _fullscreenRevealAllowed, _fullscreenExclusive, _revealedInFullscreen;
     bool HiddenByFullscreen => _hiddenByFullscreen && !_revealedInFullscreen;
+    bool FullscreenClock => _hiddenByFullscreen && _fullscreenRevealAllowed && !_fullscreenExclusive;
 
     void UpdateClock()
     {
@@ -40,7 +42,7 @@ public partial class MainWindow
         BigClock.Text = ClockTimeText(TimeOnly.FromDateTime(now));
         BigDate.Text = now.ToString("dddd, d MMMM", Russian);
         UpdateMiniIsland(now, MiniWeatherReport());
-        if (_view == View.ClockSettings && _clockSettingsPage == ClockSettingsPage.DateTime)
+        if (_view == View.ClockSettings && _clockSettingsPage == ClockSettingsPage.Main)
             UpdateClockPreferenceTime(now);
         UpdateClockAlarmWarnings(DateTimeOffset.Now);
     }
@@ -65,7 +67,9 @@ public partial class MainWindow
         }
         _fullscreenScreen = screen;
         _hiddenByFullscreen = hidden;
-        _fullscreenExclusive = hidden && Native.IsExclusiveDirect3DFullscreen();
+        bool exclusive = hidden && Native.IsExclusiveDirect3DFullscreen();
+        changed |= exclusive != _fullscreenExclusive;
+        _fullscreenExclusive = exclusive;
         if (changed && hidden) App.Log("hidden by fullscreen: " + Native.DescribeForeground());
         if (changed || hidden) UpdateFullscreenReveal(updateTargets: changed);
     }
@@ -73,10 +77,10 @@ public partial class MainWindow
     void UpdateFullscreenReveal(bool updateTargets = false)
     {
         bool show = false;
-        if (_hiddenByFullscreen && _fullscreenRevealAllowed && !_fullscreenExclusive && !_sentAway
+        if (FullscreenClock && !_sentAway
             && Native.ForegroundWindow == _fullscreenWindow)
         {
-            PillShape shape = ShapeOf(_view);
+            PillShape shape = ShapeOf(_revealedInFullscreen ? _view : View.Idle);
             double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
             show = InFullscreenRevealArea(_fullscreenScreen, Native.CursorPosition,
                 new Size(shape.Width, shape.Height), dpi, Settings.Scale / 100d, Settings.Gap, _revealedInFullscreen);
@@ -88,10 +92,16 @@ public partial class MainWindow
                 Native.KeepOnTop(_hwnd);
                 _glass.Place();
             }
+            else if (FullscreenClock && _panel == Panel.Player) _panel = Panel.None;
             updateTargets = true;
         }
         _revealedInFullscreen = show;
-        if (updateTargets) UpdateTargets();
+        if (updateTargets)
+        {
+            UpdateClock();
+            UpdateView();
+            UpdateTargets();
+        }
     }
 
     internal static bool InFullscreenRevealArea(Rect screen, Point pointer, Size island, double dpi,
@@ -163,15 +173,75 @@ public partial class MainWindow
     {
         if (_view != View.MediaBig) return;
         PlayerVolumeIcon.Kind = app ? Glyph.Note : VolIcon.Kind;
-        PlayerVolumeIcon.Fill = PlayerVolumeText.Foreground = app ? _accentBrush : _dim;
         PlayerVolumeText.Text = VolumeLabel(level, muted);
 
-        var show = new DoubleAnimationUsingKeyFrames { Duration = Ms(1900) };
-        show.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
-        show.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1500))));
-        show.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1900))));
-        PlayerVolume.BeginAnimation(OpacityProperty, show);
+        bool animate = SystemParameters.ClientAreaAnimation;
+        double opacity = PlayerVolume.Opacity;
+        PlayerVolume.BeginAnimation(OpacityProperty, VolumeCoverFeedback(opacity, 1, 0, animate));
+        if (animate)
+        {
+            VolumeArtworkScale.AnimateScale(VolumeCoverFeedback(VolumeArtworkScale.ScaleX, 1.045, 1, animate));
+            double scale = opacity < .01 ? .94 : VolumeReadoutScale.ScaleX;
+            VolumeReadoutScale.AnimateScale(VolumeCoverFeedback(scale, 1, .97, animate));
+        }
     }
+
+    static DoubleAnimationUsingKeyFrames VolumeCoverFeedback(double from, double shown, double idle, bool animate)
+    {
+        var animation = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(animate ? from : shown, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        if (animate)
+        {
+            animation.KeyFrames.Add(new EasingDoubleKeyFrame(shown, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(165)),
+                new CubicEase { EasingMode = EasingMode.EaseOut }));
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(shown, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(950))));
+            animation.KeyFrames.Add(new EasingDoubleKeyFrame(idle, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1290)),
+                new SineEase { EasingMode = EasingMode.EaseInOut }));
+        }
+        else animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(idle, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1000))));
+        return animation;
+    }
+
+    void ResetPlayerVolume()
+    {
+        PlayerVolume.BeginAnimation(OpacityProperty, null);
+        VolumeArtworkScale.AnimateScale(null);
+        VolumeReadoutScale.AnimateScale(null);
+    }
+
+    void PlayerArt_HoverChanged(object sender, MouseEventArgs e) =>
+        UpdatePlayerArtHover(_view == View.MediaBig && ArtSpot.IsMouseOver);
+
+    void UpdatePlayerArtHover(bool active, bool animate = true)
+    {
+        SetHoverScale(HoverArtworkScale, active ? 1.035 : 1, animate, active ? 360 : 400);
+    }
+
+    static void SetHoverOpacity(UIElement element, double target, bool animate, double milliseconds)
+    {
+        if (animate && Equals(element.GetAnimationBaseValue(OpacityProperty), target)) return;
+        double from = element.Opacity;
+        element.BeginAnimation(OpacityProperty, null);
+        element.Opacity = target;
+        if (animate && SystemParameters.ClientAreaAnimation && from != target)
+            element.BeginAnimation(OpacityProperty, HoverTransition(from, target, milliseconds));
+    }
+
+    static void SetHoverScale(ScaleTransform scale, double target, bool animate, double milliseconds)
+    {
+        if (animate && Equals(scale.GetAnimationBaseValue(ScaleTransform.ScaleXProperty), target)) return;
+        double from = scale.ScaleX;
+        scale.AnimateScale(null);
+        scale.ScaleX = scale.ScaleY = target;
+        if (animate && SystemParameters.ClientAreaAnimation && from != target)
+            scale.AnimateScale(HoverTransition(from, target, milliseconds));
+    }
+
+    static DoubleAnimation HoverTransition(double from, double to, double milliseconds) => new(from, to, Ms(milliseconds))
+    {
+        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        FillBehavior = FillBehavior.Stop,
+    };
 
     void PollPower()
     {

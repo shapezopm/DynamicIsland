@@ -53,6 +53,13 @@ public partial class MainWindow
     void Root_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
+        if (_view == View.ClockAlarm && _textEntryOpen && !ClockAlarmNameField.IsMouseOver)
+        {
+            SetTextEntry(false);
+            SyncAlarmKeyboard();
+        }
+        if (_view == View.Qr && _textEntryOpen && !QrInput.IsMouseOver)
+            SetTextEntry(false);
         if (e.LeftButton != MouseButtonState.Pressed || e.RightButton != MouseButtonState.Pressed)
         {
             if (_mouseChord && Mouse.Captured != Root) _mouseChord = false;
@@ -81,6 +88,7 @@ public partial class MainWindow
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_panel == Panel.Weather) return;
+        if (_view == View.Qr) return;
         // The lyrics editor owns the pointer: a stray click or a selection that ends outside the box must not collapse it.
         if (_lyricsEditorOpen || _textEntryOpen) return;
         _pressed = true;
@@ -141,6 +149,7 @@ public partial class MainWindow
     void Root_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (_panel == Panel.Weather) return;
+        if (_view == View.Qr) return;
         if (_lyricsEditorOpen || _textEntryOpen) return;
         bool wasPressed = _pressed;
         Grab grab = _grab;
@@ -221,7 +230,7 @@ public partial class MainWindow
             return;
         }
         if (_ringing || _panel != Panel.None) SelectPanel(Panel.None);
-        else SelectPanel(CallMediaPrimary || !ShowsVoice && IsMediaActive ? Panel.Player
+        else SelectPanel(FullscreenClock || CallMediaPrimary || !ShowsVoice && IsMediaActive ? Panel.Player
             : ShowsVoice ? Panel.Voice : _obs.Recording ? Panel.Record : CompactClockPanel(CompactClockView()));
         UpdateView();
     }

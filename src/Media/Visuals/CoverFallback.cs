@@ -70,10 +70,12 @@ static partial class CoverFallback
         return null;
     }
 
-    static async Task<MemoryStream?> DownloadAsync(string url, CancellationToken token)
+    internal static async Task<MemoryStream?> DownloadAsync(string url, CancellationToken token, Uri? referrer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd(AppVersion.Product);
+        request.Headers.UserAgent.ParseAdd(referrer is null ? AppVersion.Product : "Mozilla/5.0");
+        request.Headers.Referrer = referrer;
+        if (referrer is not null) request.Headers.Accept.ParseAdd("image/webp,image/*;q=0.8");
         using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxImageBytes) return null;
         if (response.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
@@ -86,7 +88,7 @@ static partial class CoverFallback
         return image;
     }
 
-    static async Task CopyLimitedAsync(Stream from, Stream to, int limit, CancellationToken token)
+    internal static async Task CopyLimitedAsync(Stream from, Stream to, int limit, CancellationToken token)
     {
         byte[] buffer = new byte[8192];
         int read;

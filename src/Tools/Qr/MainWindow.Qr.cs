@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using ZXing;
 using ZXing.QrCode;
 
@@ -16,6 +17,7 @@ public partial class MainWindow
     static readonly TimeSpan FocusSettleTime = TimeSpan.FromSeconds(3);
 
     bool _readingQr, _pickingArea;
+    bool _qrCanGenerate;
     DateTime _focusSettlesAt;
 
     bool IsFocusUnsettled => _pickingArea || DateTime.UtcNow < _focusSettlesAt;
@@ -41,17 +43,29 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    void QrGenerate_Click(object sender, RoutedEventArgs e) => GenerateQr();
+    void QrGenerate_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        GenerateQr();
+    }
 
     void QrInput_TextChanged(object sender, RoutedEventArgs e)
     {
         if (QrInputError is null || QrGeneratedImage is null) return;
+        bool canGenerate = !string.IsNullOrWhiteSpace(QrInput.Text);
+        if (_qrCanGenerate != canGenerate)
+        {
+            _qrCanGenerate = canGenerate;
+            QrGenerateButton.BeginAnimation(OpacityProperty, new DoubleAnimation
+            {
+                From = QrGenerateButton.Opacity,
+                To = canGenerate ? 1 : 0.72,
+                Duration = TimeSpan.FromMilliseconds(240),
+            });
+        }
         QrInputError.Visibility = Visibility.Collapsed;
-        if (QrGeneratedImage.Source is null) return;
-        QrGeneratedImage.Source = null;
-        QrGeneratedImage.Visibility = Visibility.Collapsed;
-        QrView.Height = PillShapes[View.Qr].Height;
-        UpdateTargets();
+        if (!_qrResultOpen) return;
+        SetQrResult(false);
     }
 
     void GenerateQr()
@@ -59,7 +73,7 @@ public partial class MainWindow
         string text = QrInput.Text;
         if (string.IsNullOrWhiteSpace(text))
         {
-            ShowQrInputError("Введите текст или ссылку");
+            QrInputError.Visibility = Visibility.Collapsed;
             SetTextEntry(true, QrInput);
             return;
         }
@@ -76,14 +90,45 @@ public partial class MainWindow
             QrGeneratedImage.Source = BitmapSource.Create(pixels.Width, pixels.Height, 96, 96,
                 PixelFormats.Bgra32, null, pixels.Pixels, pixels.Width * 4);
             QrInputError.Visibility = Visibility.Collapsed;
-            QrGeneratedImage.Visibility = Visibility.Visible;
-            QrView.Height = 446;
             SetTextEntry(false);
-            UpdateTargets();
+            SetQrResult(true);
         }
         catch (Exception ex) when (ex is WriterException or ArgumentException)
         {
             ShowQrInputError("Сократите текст, чтобы он поместился в QR-код");
+        }
+    }
+
+    bool _qrResultOpen;
+
+    void SetQrResult(bool open)
+    {
+        if (_qrResultOpen == open) return;
+        _qrResultOpen = open;
+        if (open)
+        {
+            QrView.Height = QrTargetHeight;
+            QrResult.Visibility = Visibility.Visible;
+        }
+        if (_view != View.Qr) return;
+
+        if (SystemParameters.ClientAreaAnimation) _height.Tune(125, 23);
+        else _height.Snap(QrTargetHeight);
+        UpdateQrReveal(_height.Value);
+        UpdateTargets();
+    }
+
+    double QrTargetHeight => PillShapes[View.Qr].Height + (_qrResultOpen ? QrResult.Height : 0);
+
+    void UpdateQrReveal(double height)
+    {
+        if (QrResult.Visibility != Visibility.Visible) return;
+        double reveal = Math.Clamp((height - PillShapes[View.Qr].Height) / QrResult.Height, 0, 1);
+        QrResult.Opacity = Smooth(Math.Clamp((reveal - 0.12) / 0.7, 0, 1));
+        if (!_qrResultOpen && reveal == 0)
+        {
+            QrResult.Visibility = Visibility.Collapsed;
+            QrView.Height = QrTargetHeight;
         }
     }
 
@@ -126,7 +171,7 @@ public partial class MainWindow
     {
         var picker = new AreaPicker(QrReader.Desktop);
         _pickingArea = true;
-        Notify(Glyph.Qr, Brushes.White, "Обведите QR-код", "Esc или правая кнопка — отмена", PickerHintSeconds, true);
+        Notify(Glyph.Qr, Brushes.White, "РћР±РІРµРґРёС‚Рµ QR-РєРѕРґ", "Esc РёР»Рё РїСЂР°РІР°СЏ РєРЅРѕРїРєР° вЂ” РѕС‚РјРµРЅР°", PickerHintSeconds, true);
         try
         {
             picker.ShowDialog();
@@ -145,7 +190,7 @@ public partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(found))
         {
-            Notify(Glyph.Qr, _dim, "QR-код не найден", inArea ? "В выбранной области его не видно" : "На экране его не видно", force: true);
+            Notify(Glyph.Qr, _dim, "QR-РєРѕРґ РЅРµ РЅР°Р№РґРµРЅ", inArea ? "Р’ РІС‹Р±СЂР°РЅРЅРѕР№ РѕР±Р»Р°СЃС‚Рё РµРіРѕ РЅРµ РІРёРґРЅРѕ" : "РќР° СЌРєСЂР°РЅРµ РµРіРѕ РЅРµ РІРёРґРЅРѕ", force: true);
             return;
         }
 
@@ -153,7 +198,7 @@ public partial class MainWindow
         bool link = Uri.TryCreate(text, UriKind.Absolute, out Uri? address)
             && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps);
         bool copied = Copy(text);
-        string title = link ? copied ? "Скопировано · клик откроет" : "Ссылка · клик откроет" : copied ? "Текст скопирован" : "QR-код";
+        string title = link ? copied ? "РЎРєРѕРїРёСЂРѕРІР°РЅРѕ В· РєР»РёРє РѕС‚РєСЂРѕРµС‚" : "РЎСЃС‹Р»РєР° В· РєР»РёРє РѕС‚РєСЂРѕРµС‚" : copied ? "РўРµРєСЃС‚ СЃРєРѕРїРёСЂРѕРІР°РЅ" : "QR-РєРѕРґ";
         Notify(Glyph.Qr, Brushes.White, title, text.ReplaceLineEndings(" "), QrNoticeSeconds, true, open: link ? () => OpenLink(address!) : null);
     }
 

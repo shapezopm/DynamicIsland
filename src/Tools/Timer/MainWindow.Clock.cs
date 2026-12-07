@@ -22,7 +22,7 @@ public partial class MainWindow
         Daily = 127,
     }
 
-    enum ClockAlarmPage { List, Editor, Options, Repeat, Tone }
+    enum ClockAlarmPage { List, Editor, Repeat, Tone }
 
     sealed record ClockAlarm(Guid Id, TimeOnly Time, string Label, DateTimeOffset? Due,
         ClockAlarmDays Days = ClockAlarmDays.Once, AlarmTone Tone = AlarmTone.Default, bool DeleteAfter = false,
@@ -52,7 +52,12 @@ public partial class MainWindow
         InitClockPreferences();
         ClockAlarmListPage.RenderTransform = CreateViewTransforms();
         ClockAlarmEditor.RenderTransform = CreateViewTransforms();
-        ClockAlarmOptionsPage.RenderTransform = CreateViewTransforms();
+        EnableClockEdgeScroll(ClockAlarmList, ClockAlarmRows);
+        EnableSmoothListScroll(ClockAlarmEditorScroll);
+        Deactivated += (_, _) =>
+        {
+            if (_view == View.ClockAlarm && _textEntryOpen) SetTextEntry(false);
+        };
         ClockAlarmRepeatPage.RenderTransform = CreateViewTransforms();
         ClockAlarmTonePage.RenderTransform = CreateViewTransforms();
         try
@@ -71,6 +76,83 @@ public partial class MainWindow
 
         RefreshClockAlarmRows();
         RefreshClockStopwatch();
+    }
+
+    void EnableClockEdgeScroll(ScrollViewer viewer, RowList rows)
+    {
+        bool alarmList = viewer == ClockAlarmList;
+        double fade = alarmList ? 0.08 : 0.11;
+        Color edge = Color.FromArgb(alarmList ? (byte)72 : (byte)85, 0, 0, 0);
+        var mask = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop(edge, 0), new GradientStop(Colors.Black, fade),
+                new GradientStop(Colors.Black, 1 - fade), new GradientStop(edge, 1),
+            },
+        };
+        mask.Freeze();
+        rows.MatchHighlightToRowWidth = true;
+        viewer.OpacityMask = mask;
+        EnableSmoothListScroll(viewer, ApplyEdges, alarmList ? null : AlignSettingsOffset);
+        rows.SizeChanged += (_, _) => ApplyEdges();
+
+        double AlignSettingsOffset(double offset, int direction)
+        {
+            double limit = viewer.ScrollableHeight;
+            double viewport = viewer.ViewportHeight;
+            if (direction == 0 || viewport <= 0) return offset;
+
+            // Advance past any position that exposes less than half of a clipped row.
+            // Every correction moves in the scroll direction to a row edge or midpoint.
+            for (int attempt = 0; attempt < rows.Children.Count * 2 && offset > 0 && offset < limit; attempt++)
+            {
+                double next = offset;
+                foreach (FrameworkElement row in rows.Children)
+                {
+                    if (row.Visibility == Visibility.Collapsed) continue;
+                    double top = VisualTreeHelper.GetOffset(row).Y;
+                    double bottom = top + row.ActualHeight;
+                    double middle = top + row.ActualHeight / 2;
+                    double lowerEdge = offset + viewport;
+                    if (offset > middle + 0.01 && offset < bottom - 0.01)
+                        next = direction > 0 ? Math.Max(next, bottom) : Math.Min(next, middle);
+                    if (lowerEdge > top + 0.01 && lowerEdge < middle - 0.01)
+                        next = direction > 0 ? Math.Max(next, middle - viewport) : Math.Min(next, top - viewport);
+                }
+                if (next == offset) break;
+                offset = Math.Clamp(next, 0, limit);
+            }
+            return offset;
+        }
+
+        void ApplyEdges()
+        {
+            double offset = viewer.VerticalOffset;
+            double viewport = viewer.ViewportHeight;
+            foreach (FrameworkElement row in rows.Children)
+            {
+                if (row.Visibility == Visibility.Collapsed) continue;
+                ScaleTransform size;
+                if (row.RenderTransform is TransformGroup group && group.Children[0] is ScaleTransform cardScale)
+                    size = cardScale;
+                else if (row.RenderTransform is ScaleTransform rowScale)
+                    size = rowScale;
+                else
+                {
+                    row.RenderTransform = size = new ScaleTransform();
+                    row.RenderTransformOrigin = new Point(0.5, 0.5);
+                }
+                double top = VisualTreeHelper.GetOffset(row).Y - offset;
+                double bottom = top + row.ActualHeight;
+                double clipped = top < viewport && bottom > 0
+                    ? Math.Max(0, Math.Max(-top, bottom - viewport)) : 0;
+                double progress = row.ActualHeight > 0 ? Math.Clamp(clipped / row.ActualHeight, 0, 1) : 0;
+                size.ScaleX = 1 - (1 - LookEdgeScale) * Smooth(progress);
+            }
+            rows.RefreshHighlightBounds();
+        }
     }
 
     void SyncClockNavigation(View target)
@@ -201,10 +283,16 @@ public partial class MainWindow
         });
     }
 
+    void ClockAlarmView_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || !_clockAlarmEditing) return;
+        ClockAlarmBack_Click(sender, e);
+        e.Handled = true;
+    }
+
     void ClockAlarmBack_Click(object sender, RoutedEventArgs e)
     {
-        if (_clockAlarmPage is ClockAlarmPage.Repeat or ClockAlarmPage.Tone) SetClockAlarmPage(ClockAlarmPage.Options);
-        else if (_clockAlarmPage == ClockAlarmPage.Options) SetClockAlarmPage(ClockAlarmPage.Editor);
+        if (_clockAlarmPage is ClockAlarmPage.Repeat or ClockAlarmPage.Tone) SetClockAlarmPage(ClockAlarmPage.Editor);
         else if (_clockAlarmEditing) SetClockAlarmEditor(false);
         else MenuBack_Click(sender, e);
     }
@@ -228,6 +316,7 @@ public partial class MainWindow
         _draftAlarmTone = alarm?.Tone ?? AlarmTone.Default;
         _draftDeleteAlarm = alarm?.DeleteAfter ?? false;
         RefreshClockAlarmOptions(animate: false);
+        ClockAlarmEditorScroll.ScrollToTop();
         SetClockAlarmPage(ClockAlarmPage.Editor);
     }
 
@@ -237,7 +326,6 @@ public partial class MainWindow
     FrameworkElement AlarmPageView(ClockAlarmPage page) => page switch
     {
         ClockAlarmPage.Editor => ClockAlarmEditor,
-        ClockAlarmPage.Options => ClockAlarmOptionsPage,
         ClockAlarmPage.Repeat => ClockAlarmRepeatPage,
         ClockAlarmPage.Tone => ClockAlarmTonePage,
         _ => ClockAlarmListPage,
@@ -250,10 +338,10 @@ public partial class MainWindow
         _clockAlarmPage = page;
         if (page != ClockAlarmPage.Editor && _textEntryOpen) SetTextEntry(false);
         if (page == ClockAlarmPage.List) _editingAlarmId = null;
+        if (_view == View.ClockAlarm) SyncAlarmKeyboard();
         ClockAlarmBack.Content = page switch
         {
-            ClockAlarmPage.Editor => _editingAlarmId is null ? "НОВЫЙ БУДИЛЬНИК" : "ИЗМЕНЕНИЕ БУДИЛЬНИКА",
-            ClockAlarmPage.Options => "НАСТРОЙКИ БУДИЛЬНИКА",
+            ClockAlarmPage.Editor => _editingAlarmId is null ? "НОВЫЙ БУДИЛЬНИК" : "ИЗМЕНИТЬ БУДИЛЬНИК",
             ClockAlarmPage.Repeat => "ПОВТОР",
             ClockAlarmPage.Tone => "МЕЛОДИЯ",
             _ => "БУДИЛЬНИК",
@@ -263,6 +351,19 @@ public partial class MainWindow
         ClockAlarmSave.ToolTip = save;
         ClockAlarmSave.Visibility = page == ClockAlarmPage.Editor ? Visibility.Visible : Visibility.Collapsed;
         ClockAlarmNew.Visibility = _clockAlarmEditing ? Visibility.Collapsed : Visibility.Visible;
+
+        if (animate)
+        {
+            FrameworkElement focus = page switch
+            {
+                ClockAlarmPage.Editor when previous == ClockAlarmPage.Repeat => ClockAlarmRepeatButton,
+                ClockAlarmPage.Editor when previous == ClockAlarmPage.Tone => ClockAlarmToneButton,
+                ClockAlarmPage.Editor => AlarmHours,
+                ClockAlarmPage.List => ClockAlarmNew.IsEnabled ? (FrameworkElement)ClockAlarmNew : ClockAlarmBack,
+                _ => ClockAlarmBack,
+            };
+            FocusAlarmControl(focus, () => _view == View.ClockAlarm && _clockAlarmPage == page);
+        }
 
         FrameworkElement outgoing = AlarmPageView(previous), incoming = AlarmPageView(page);
         if (!animate || !SystemParameters.ClientAreaAnimation)
@@ -285,6 +386,24 @@ public partial class MainWindow
         if (outgoing.Visibility == Visibility.Visible)
             SlideOut(outgoing, direction, isCurrent: () => _clockAlarmPage == previous);
         SlideIn(incoming, direction);
+    }
+
+    void SyncAlarmKeyboard()
+    {
+        bool allow = _view == View.ClockAlarm || _view == View.ClockSettings;
+        if (_textEntryOpen) return;
+
+        Native.AllowKeyboardInput(_hwnd, allow);
+        Focusable = allow;
+        if (allow && !IsActive) Activate();
+    }
+
+    void FocusAlarmControl(FrameworkElement control, Func<bool> isCurrent)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (isCurrent() && control.IsVisible) control.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
     static string ClockAlarmRepeatLabel(ClockAlarmDays days) => days switch
@@ -311,7 +430,10 @@ public partial class MainWindow
         ClockAlarmRepeatChoice.Text = ClockAlarmRepeatLabel(_draftAlarmDays);
         ClockAlarmToneChoice.Text = ClockAlarmToneLabel(_draftAlarmTone);
         ClockAlarmDeleteAfterRow.Visibility = _draftAlarmDays == ClockAlarmDays.Once ? Visibility.Visible : Visibility.Collapsed;
+        ClockAlarmDeleteAfterRow.IsChecked = _draftDeleteAlarm;
         ClockAlarmDeleteAfterSwitch.Set(_draftDeleteAlarm, animate && SystemParameters.ClientAreaAnimation);
+        AutomationProperties.SetName(ClockAlarmRepeatButton, $"Повтор: {ClockAlarmRepeatChoice.Text}");
+        AutomationProperties.SetName(ClockAlarmToneButton, $"Мелодия: {ClockAlarmToneChoice.Text}");
         foreach (Button button in ClockAlarmRepeatRows.Children)
             MarkAlarmOption(button, AlarmDaysOf(button) == _draftAlarmDays);
         foreach (Button button in ClockAlarmDaysRow.Children)
@@ -332,8 +454,6 @@ public partial class MainWindow
         AutomationProperties.SetItemStatus(button, selected ? "Выбрано" : "");
     }
 
-    void ClockAlarmOptions_Click(object sender, RoutedEventArgs e) => SetClockAlarmPage(ClockAlarmPage.Options);
-
     void ClockAlarmOption_Click(object sender, RoutedEventArgs e) =>
         SetClockAlarmPage((string)((Button)sender).Tag == "Repeat" ? ClockAlarmPage.Repeat : ClockAlarmPage.Tone);
 
@@ -353,12 +473,14 @@ public partial class MainWindow
     {
         _draftAlarmTone = Enum.Parse<AlarmTone>((string)((Button)sender).Tag);
         RefreshClockAlarmOptions(animate: false);
-        SetClockAlarmPage(ClockAlarmPage.Options);
+        SetClockAlarmPage(ClockAlarmPage.Editor);
     }
 
-    void ClockAlarmDeleteAfter_Click(object sender, RoutedEventArgs e)
+    void ClockAlarmDeleteAfter_Changed(object sender, RoutedEventArgs e)
     {
-        _draftDeleteAlarm = !_draftDeleteAlarm;
+        bool enabled = ((ToggleButton)sender).IsChecked == true;
+        if (_draftDeleteAlarm == enabled) return;
+        _draftDeleteAlarm = enabled;
         RefreshClockAlarmOptions(animate: true);
     }
 
@@ -389,6 +511,11 @@ public partial class MainWindow
             e.Handled = true;
             SetTextEntry(true, input);
         }
+    }
+
+    void ClockAlarmInput_Focused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!_textEntryOpen && sender is TextBox input) SetTextEntry(true, input);
     }
 
     void ClockAlarmInput_KeyDown(object sender, KeyEventArgs e)
@@ -503,15 +630,19 @@ public partial class MainWindow
 
         var copy = new StackPanel { Margin = new Thickness(0, 0, 67, 0), VerticalAlignment = VerticalAlignment.Center };
         string time = FormatClockAlarm(alarm.Time);
-        var timeText = new TextBlock { Text = time, FontSize = 24, FontWeight = FontWeights.Medium };
+        var timeText = new TextBlock
+        {
+            Text = time, FontSize = 27, FontWeight = FontWeights.Medium,
+            FontFamily = (FontFamily)FindResource("Display"),
+        };
         Typography.SetNumeralAlignment(timeText, FontNumeralAlignment.Tabular);
         copy.Children.Add(timeText);
         string repeat = ClockAlarmRepeatLabel(alarm.Days);
-        string caption = alarm.Label.Length == 0 ? repeat : alarm.Days == ClockAlarmDays.Once ? alarm.Label : alarm.Label + " · " + repeat;
+        string caption = alarm.Label.Length == 0 ? repeat : alarm.Days == ClockAlarmDays.Once ? alarm.Label : $"{alarm.Label}, {repeat.ToLower(Russian)}";
         copy.Children.Add(new TextBlock { Text = caption,
             Foreground = _dim, FontSize = 12, Margin = new Thickness(0, -1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-        var edit = new Button { Style = (Style)FindResource("RowButton"), Height = 44, Content = copy, Focusable = true };
-        AutomationProperties.SetName(edit, $"Изменить будильник {time} {alarm.Label}".TrimEnd());
+        var edit = new Button { Style = (Style)FindResource("ClockAlarmRowButton"), Height = 53, Content = copy };
+        AutomationProperties.SetName(edit, $"Изменить будильник {time}, {caption}");
         edit.Click += (_, _) =>
         {
             if (_clockAlarms.Find(item => item.Id == alarm.Id) is { } current) OpenClockAlarmEditor(current);
@@ -522,44 +653,40 @@ public partial class MainWindow
         var switchGlyph = new Toggle { Width = 39, Height = 21 };
         var toggle = new ToggleButton { Style = (Style)FindResource("ClockAlarmSwitch"), Content = switchGlyph };
         AutomationProperties.SetName(toggle, $"Будильник {time} {alarm.Label}".TrimEnd());
-        toggle.Click += (_, _) => ToggleClockAlarm(alarm.Id);
+        toggle.Checked += ToggleFromRow;
+        toggle.Unchecked += ToggleFromRow;
+
+        void ToggleFromRow(object sender, RoutedEventArgs e)
+        {
+            if (_clockAlarms.Find(item => item.Id == alarm.Id) is { } current &&
+                (current.Due is not null) != (toggle.IsChecked == true))
+                ToggleClockAlarm(alarm.Id);
+        }
         Grid.SetColumn(toggle, 1);
         row.Children.Add(toggle);
 
-        var remove = new Button { Style = (Style)FindResource("ChipButton"), Width = 22, Height = 22,
+        var remove = new Button { Style = (Style)FindResource("ChipButton"), Width = 27, Height = 32,
             Margin = new Thickness(0), Background = Brushes.Transparent, Focusable = true,
+            FocusVisualStyle = (Style)FindResource("AlarmFocusVisual"),
             Content = new Icon { Kind = Glyph.Cross, Width = 8, Height = 8, Fill = BrushResource("Faint") } };
-        AutomationProperties.SetName(remove, $"Удалить будильник {time}");
+        AutomationProperties.SetName(remove, $"Удалить будильник {time}, {caption}");
         remove.Click += (_, _) => RemoveClockAlarm(alarm.Id);
         Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
 
         var card = new Border
         {
-            Height = 46, CornerRadius = new CornerRadius(12), Background = Shades.White(0.07),
+            Height = 55, CornerRadius = new CornerRadius(12), Background = Shades.White(0.07),
             BorderBrush = Shades.White(0.075), BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 0, 2), ClipToBounds = true, Child = row,
+            Margin = new Thickness(0, 0, 0, 4), ClipToBounds = true, Child = row,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new TransformGroup { Children = { new ScaleTransform(), new TranslateTransform() } },
         };
         RowList.SetHoverButton(card, edit);
         var visual = new ClockAlarmRow(card, timeText, toggle, switchGlyph);
         _alarmRows.Add(alarm.Id, visual);
         ApplyClockAlarmState(visual, alarm.Due is not null, animate: false);
         ClockAlarmRows.Children.Add(card);
-    }
-
-    void ClockAlarmNameField_Hover(object sender, MouseEventArgs e) =>
-        AnimateAlarmHighlight(ClockAlarmNameHighlight, e.RoutedEvent == Mouse.MouseEnterEvent ? 0.05 : 0);
-
-    static void AnimateAlarmHighlight(Border highlight, double target)
-    {
-        double from = highlight.Opacity;
-        highlight.Opacity = target;
-        highlight.BeginAnimation(OpacityProperty, SystemParameters.ClientAreaAnimation
-            ? new DoubleAnimation(from, target, Ms(target > 0 ? 150 : 190))
-            {
-                EasingFunction = SlideEase, FillBehavior = FillBehavior.Stop,
-            }
-            : null);
     }
 
     void ApplyClockAlarmState(ClockAlarmRow row, bool enabled, bool animate)
@@ -598,13 +725,28 @@ public partial class MainWindow
         }
 
         card.IsHitTestVisible = false;
-        var move = card.RenderTransform as TranslateTransform ?? new TranslateTransform();
-        card.RenderTransform = move;
-        move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(16, Ms(155)) { EasingFunction = SlideEase });
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(135)));
-        var collapse = new DoubleAnimation(card.Height, 0, Ms(200)) { BeginTime = Ms(65).TimeSpan, EasingFunction = SlideEase };
-        collapse.Completed += (_, _) => Finish();
-        card.BeginAnimation(HeightProperty, collapse);
+        card.IsEnabled = false;
+        var move = (TranslateTransform)((TransformGroup)card.RenderTransform).Children[1];
+        double offscreen = Math.Max(ClockAlarmList.ActualWidth, card.ActualWidth) + 4;
+        var exit = new DoubleAnimation(move.X, offscreen, Ms(225))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        exit.Completed += (_, _) => CollapseGap();
+        move.BeginAnimation(TranslateTransform.XProperty, exit);
+
+        void CollapseGap()
+        {
+            if (card.Parent != ClockAlarmRows) return;
+            Duration duration = Ms(165);
+            var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+            card.BeginAnimation(OpacityProperty, null);
+            card.Opacity = 0;
+            card.BeginAnimation(MarginProperty, new ThicknessAnimation(card.Margin, new Thickness(0), duration) { EasingFunction = ease });
+            var collapse = new DoubleAnimation(card.ActualHeight, 0, duration) { EasingFunction = ease };
+            collapse.Completed += (_, _) => Finish();
+            card.BeginAnimation(HeightProperty, collapse);
+        }
 
         void Finish()
         {
@@ -613,14 +755,20 @@ public partial class MainWindow
         }
     }
 
-    void UpdateAlarmEmptyState() =>
-        ClockAlarmEmpty.Visibility = ClockAlarmRows.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    void UpdateAlarmEmptyState()
+    {
+        ClockAlarmEmpty.Visibility = _alarmRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClockAlarmNew.IsEnabled = _alarmRows.Count < MaxClockAlarms;
+    }
 
     static void AnimateClockRowIn(FrameworkElement row, TimeSpan delay = default)
     {
         if (!SystemParameters.ClientAreaAnimation) return;
-        var shift = new TranslateTransform();
-        row.RenderTransform = shift;
+        TranslateTransform shift;
+        if (row.RenderTransform is TransformGroup group)
+            shift = (TranslateTransform)group.Children[1];
+        else
+            row.RenderTransform = shift = new TranslateTransform();
         shift.BeginAnimation(TranslateTransform.YProperty, Delayed(7, 0, delay, Ms(250).TimeSpan, SlideEase));
         row.BeginAnimation(OpacityProperty, Delayed(0, 1, delay, Ms(180).TimeSpan));
     }
@@ -644,6 +792,9 @@ public partial class MainWindow
             ClockAlarmSnoozeButton.SetVisible(snoozable);
             ClockAlarmSnoozeButton.Content = $"Через {Settings.ClockSnoozeMinutes} мин";
             ClockAlarmAlertActions.Columns = snoozable ? 2 : 1;
+            ClockAlertContent.InvalidateMeasure();
+            ClockAlertContent.Measure(new Size(ClockAlarmAlertView.Width, double.PositiveInfinity));
+            ClockAlarmAlertView.Height = Math.Max(106, Math.Ceiling(ClockAlertContent.DesiredSize.Height));
         }, "clock-alarm", force: true);
         UpdateTargets();
     }

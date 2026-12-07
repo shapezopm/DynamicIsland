@@ -3,25 +3,31 @@ using System.Runtime.InteropServices;
 
 namespace DynamicIsland;
 
-// Installed on the WPF thread. Only Space and the two Shift keys are tracked.
+// Installed on the WPF thread. Tracks Space, Shift and Control.
 internal sealed class SpacePlaybackHook : IDisposable
 {
     const int KeyboardLowLevel = 13, Space = 0x20;
-    const int LeftShift = 0xA0, RightShift = 0xA1;
+    const int LeftShift = 0xA0, RightShift = 0xA1, LeftCtrl = 0xA2, RightCtrl = 0xA3;
     const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
-    readonly Func<bool> _eligible;
+    readonly Func<bool> _eligible, _escapeEligible;
+    readonly Action _escapePressed;
+    readonly SpacePlaybackGesture _escapeGesture = new();
     readonly Action _pressed;
-    readonly Action _shiftPressed;
+    readonly Action _shiftPressed, _controlPressed;
+    readonly HashSet<int> _controlKeysDown = [];
     readonly HashSet<int> _shiftKeysDown = [];
     readonly HookProc _callback;
     readonly SpacePlaybackGesture _gesture = new(Native.IsSpaceDown);
     IntPtr _hook;
 
-    public SpacePlaybackHook(Func<bool> eligible, Action pressed, Action shiftPressed)
+    public SpacePlaybackHook(Func<bool> eligible, Action pressed, Action shiftPressed, Action controlPressed, Func<bool> escapeEligible, Action escapePressed)
     {
         _eligible = eligible;
+        _escapeEligible = escapeEligible;
+        _escapePressed = escapePressed;
         _pressed = pressed;
         _shiftPressed = shiftPressed;
+        _controlPressed = controlPressed;
         _callback = Handle;
         _hook = SetWindowsHookEx(KeyboardLowLevel, _callback, GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot register island Space handler.");
@@ -36,10 +42,24 @@ internal sealed class SpacePlaybackHook : IDisposable
             {
                 int key = Marshal.ReadInt32(data);
                 bool down = kind is KeyDown or SysKeyDown;
-                if (key is LeftShift or RightShift)
+                if (key == 0x1B)
+                {
+                    var result = _escapeGesture.Process(down, down && _escapeEligible());
+                    if (result != SpacePlaybackGesture.Result.Pass)
+                    {
+                        if (result == SpacePlaybackGesture.Result.Toggle) _escapePressed();
+                        return new IntPtr(1);
+                    }
+                }
+                else if (key is LeftShift or RightShift)
                 {
                     if (!down) _shiftKeysDown.Remove(key);
                     else if (_shiftKeysDown.Add(key) && _shiftKeysDown.Count == 1) _shiftPressed();
+                }
+                else if (key is LeftCtrl or RightCtrl)
+                {
+                    if (!down) _controlKeysDown.Remove(key);
+                    else if (_controlKeysDown.Add(key) && _controlKeysDown.Count == 1) _controlPressed();
                 }
                 else if (key == Space)
                 {

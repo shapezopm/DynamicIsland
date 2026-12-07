@@ -23,11 +23,12 @@ public partial class MainWindow
             _collapseTimeout.Cancel();
             Activate();
             TextBox target = field ?? LyricsManualArtist;
+            View view = _view;
             Dispatcher.InvokeAsync(() =>
             {
-                if (!_textEntryOpen) return;
+                if (!_textEntryOpen || _view != view) return;
                 Keyboard.Focus(target);
-                target.CaretIndex = target.Text.Length;
+                target.CaretIndex = target.IsReadOnly ? 0 : target.Text.Length;
             }, DispatcherPriority.Input);
         }
         else Keyboard.ClearFocus();
@@ -75,8 +76,9 @@ public partial class MainWindow
     {
         e.Handled = true;
         if (CurrentLyricsResult().Track is not { } track) return;
-        await _lyrics.CorrectSearchAsync(track, "", "", reset: true);
+        Task search = _lyrics.CorrectSearchAsync(track, "", "", reset: true);
         ReturnToLyricsSources();
+        await search;
     }
 
     void LyricsManualBack_Click(object sender, RoutedEventArgs e)

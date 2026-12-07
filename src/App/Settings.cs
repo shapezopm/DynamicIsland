@@ -65,6 +65,15 @@ enum SeekHover
     Magnifier,
     Lift,
     Wave,
+    None,
+}
+
+[Flags]
+enum TrackShapeHover
+{
+    None,
+    Glow,
+    Relief,
 }
 
 enum DiscordMusicState
@@ -77,6 +86,8 @@ enum DiscordMusicState
 static partial class Settings
 {
     const string Key = @"Software\DynamicIsland";
+
+    internal static string PlayerLayout => Read(nameof(PlayerLayout), "");
     const int MinScale = 85, MaxScale = 130, MaxGap = 24;
     const int DefaultScale = 100, DefaultGap = 8;
 
@@ -85,12 +96,10 @@ static partial class Settings
     static bool _rim = ReadSwitch(nameof(Rim)), _appVolume = ReadSwitch(nameof(AppVolume));
     static bool _weather = ReadSwitch(nameof(Weather));
     static bool _shelfEnabled = ReadSwitch(nameof(ShelfEnabled));
-    static bool _soundCloudSignInSaved = ReadSwitch(nameof(SoundCloudSignInSaved), false);
-
-    public static bool SoundCloudSignInSaved
+    internal static string BrowserLikesCode
     {
-        get => _soundCloudSignInSaved;
-        set => Write(nameof(SoundCloudSignInSaved), _soundCloudSignInSaved = value);
+        get => Read(nameof(BrowserLikesCode), "");
+        set => Write(nameof(BrowserLikesCode), value, RegistryValueKind.String);
     }
     static bool _pointerLyric = ReadSwitch(nameof(PointerLyric), false);
     static bool _lyricParting = ReadSwitch(nameof(LyricParting));
@@ -103,8 +112,14 @@ static partial class Settings
     static bool _dots = ReadSwitch(nameof(Dots), false);
     static bool _lineBar = ReadSwitch(nameof(LineBar));
     static bool _seekWave = ReadSwitch(nameof(SeekWave), false);
-    // «Под курсором» для полосы-волны: включено по умолчанию, выключается нажатием на «Лупу».
+    // «Под курсором» для полосы-волны: «Размах» включён по умолчанию.
     static bool _seekHoverOn = ReadSwitch(nameof(SeekHoverOn), true);
+    static bool _seekWavePulse = ReadSwitch(nameof(SeekWavePulse), ReadSwitch("SeekWaveEcho", false));
+    static bool _seekWaveRipples = ReadSwitch(nameof(SeekWaveRipples), false);
+    static bool _seekWaveAlways = ReadSwitch(nameof(SeekWaveAlways), false);
+    static TrackShapeHover _seekTrackHover = (TrackShapeHover)Math.Clamp(
+        Read(nameof(SeekTrackHover), ReadSwitch("SeekGlowOn", true) ? (int)TrackShapeHover.Glow : (int)TrackShapeHover.None),
+        0, (int)(TrackShapeHover.Glow | TrackShapeHover.Relief));
     static bool _glass = ReadSwitch(nameof(Glass), false);
     static Backdrop _backdrop = (Backdrop)Math.Clamp(Read(nameof(Backdrop), 0), 0, (int)Backdrop.MatrixAndStars);
     static LyricChange _lyricChange = (LyricChange)Math.Clamp(Read(nameof(LyricChange), (int)LyricChange.Wave), 0, (int)LyricChange.Drum);
@@ -112,7 +127,7 @@ static partial class Settings
     static LyricFx _textEffect = ReadTextEffect();
     static LyricSource _lyricSources = Known((LyricSource)Read(nameof(LyricSources), (int)LyricSource.Default));
     static Hover _hover = (Hover)Math.Clamp(Read(nameof(Hover), 0), 0, (int)Hover.Flow);
-    static SeekHover _seekHover = (SeekHover)Math.Clamp(Read(nameof(SeekHover), 0), 0, (int)SeekHover.Wave);
+    static SeekHover _seekHover = (SeekHover)Math.Clamp(Read(nameof(SeekHover), 0), 0, (int)SeekHover.None);
     static int _scale = Math.Clamp(Read(nameof(Scale), DefaultScale), MinScale, MaxScale);
     static int _gap = Math.Clamp(Read(nameof(Gap), DefaultGap), 0, MaxGap);
     static int _accent = Read(nameof(Accent), 0);
@@ -135,6 +150,12 @@ static partial class Settings
         set => Write(nameof(Dots), _dots = value);
     }
 
+    public static bool Prism
+    {
+        get => ReadSwitch(nameof(Prism));
+        set => Write(nameof(Prism), value);
+    }
+
     public static bool SeekWave
     {
         get => _seekWave;
@@ -145,6 +166,30 @@ static partial class Settings
     {
         get => _seekHoverOn;
         set => Write(nameof(SeekHoverOn), _seekHoverOn = value);
+    }
+
+    public static bool SeekWavePulse
+    {
+        get => _seekWavePulse;
+        set => Write(nameof(SeekWavePulse), _seekWavePulse = value);
+    }
+
+    public static bool SeekWaveRipples
+    {
+        get => _seekWaveRipples;
+        set => Write(nameof(SeekWaveRipples), _seekWaveRipples = value);
+    }
+
+    public static bool SeekWaveAlways
+    {
+        get => _seekWaveAlways;
+        set => Write(nameof(SeekWaveAlways), _seekWaveAlways = value);
+    }
+
+    public static TrackShapeHover SeekTrackHover
+    {
+        get => _seekTrackHover;
+        set => Write(nameof(SeekTrackHover), (int)(_seekTrackHover = value));
     }
 
     public static bool LineBar

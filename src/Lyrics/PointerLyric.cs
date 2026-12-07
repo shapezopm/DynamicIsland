@@ -13,7 +13,7 @@ using Vector = System.Windows.Vector;
 
 namespace DynamicIsland;
 
-sealed class PointerLyric
+sealed class PointerLyric : IDisposable
 {
     const double TextSize = 17;
     const double MaxTextWidth = 460;
@@ -96,11 +96,25 @@ sealed class PointerLyric
 
         Native.EnsureDispatcherQueue();
         _hwnd = Native.CreateOverlayWindow();
-        _compositor = new Compositor();
-        _target = DesktopComposition.TargetFor(_compositor, _hwnd);
-        _root = _compositor.CreateContainerVisual();
-        _target.Root = _root;
-        _surfaces = new DrawingSurfaces(_compositor);
+        Compositor? compositor = null;
+        DesktopWindowTarget? target = null;
+        ContainerVisual? root = null;
+        try
+        {
+            _compositor = compositor = new Compositor();
+            _target = target = DesktopComposition.TargetFor(_compositor, _hwnd);
+            _root = root = _compositor.CreateContainerVisual();
+            _target.Root = _root;
+            _surfaces = new DrawingSurfaces(_compositor);
+        }
+        catch
+        {
+            target?.Dispose();
+            root?.Dispose();
+            compositor?.Dispose();
+            Native.Destroy(_hwnd);
+            throw;
+        }
 
         _loop = new FrameLoop(Advance);
         _hiddenPoll.Tick += (_, _) => WakeIfRevealed();
@@ -109,6 +123,8 @@ sealed class PointerLyric
     public IntPtr Handle => _hwnd;
 
     public string Text => _line?.Text ?? "";
+
+    public bool IsIdle => _line == null && _leaving == null;
 
     double Now => _clock.Elapsed.TotalSeconds;
 
@@ -389,10 +405,34 @@ sealed class PointerLyric
     void Discard(Line line)
     {
         _root.Children.Remove(line.Visual);
-        foreach (Letter letter in line.Letters) letter.Visual.Dispose();
-        foreach (Word word in line.Words) word.Visual.Dispose();
+        line.Visual.Children.RemoveAll();
+        foreach (Letter letter in line.Letters) DisposeSprite(letter.Visual);
+        foreach (Word word in line.Words) DisposeSprite(word.Visual);
         line.Visual.Dispose();
         line.Surface.Dispose();
+    }
+
+    static void DisposeSprite(SpriteVisual sprite)
+    {
+        CompositionBrush brush = sprite.Brush;
+        sprite.Brush = null;
+        brush.Dispose();
+        sprite.Dispose();
+    }
+
+    public void Dispose()
+    {
+        _loop.Stop();
+        _hiddenPoll.Stop();
+        if (_line != null) Discard(_line);
+        if (_leaving != null) Discard(_leaving);
+        _line = _leaving = null;
+        _target.Root = null;
+        _target.Dispose();
+        _root.Dispose();
+        _surfaces.Dispose();
+        _compositor.Dispose();
+        Native.Destroy(_hwnd);
     }
 
     Line Build(string text) => InColumn ? BuildColumn(text) : BuildLine(text);

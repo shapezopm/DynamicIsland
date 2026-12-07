@@ -73,7 +73,6 @@ sealed class BackdropPreview : FrameworkElement
         if (w <= 0 || h <= 0) return;
 
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), Rounding, Rounding));
-        dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, w, h));
         if (Kind == Backdrop.Glow) DrawGlow(dc, w, h);
         if (Kind.HasFlag(Backdrop.Stars)) DrawStars(dc, w, h - (Kind.HasFlag(Backdrop.Matrix) ? SkyOverMatrix : 0));
         if (Kind.HasFlag(Backdrop.Matrix)) DrawMatrix(dc, w, h);

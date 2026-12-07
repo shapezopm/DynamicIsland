@@ -271,6 +271,7 @@ public partial class MainWindow
         }
 
         var contentPill = new Rect(pill.Left, pill.Top, contentWidth, h);
+        if (_view == View.Qr) UpdateQrReveal(h);
         FitMediaViews(contentPill.Width, h);
         if (_morphing) FitViews(w, h);
         ShiftCompactClockContent(inlineWidth);
@@ -618,10 +619,10 @@ public partial class MainWindow
 
     void FitViews(double w, double h)
     {
-        foreach (FrameworkElement view in _views.Values)
+        foreach (var (kind, view) in _views)
         {
             if (view.Visibility != Visibility.Visible) continue;
-            double height = view.Height;
+            double height = double.IsNaN(view.Height) ? ShapeOf(kind).Height : view.Height;
             FitView(view, Math.Clamp(Math.Min(w / view.Width, h / height), MinViewScale, MaxViewScale), (h - height) / 2);
         }
     }
@@ -640,7 +641,6 @@ public partial class MainWindow
         _clockRailTransition = false;
         _rootMenuMorphElapsed = RootMenuMorphSeconds;
         foreach (FrameworkElement view in _views.Values) FitView(view, 1, 0);
-        ResumeLyricFxPreviews();
         if (!_shadowDeferred) return;
         _shadowDeferred = false;
         if (_simplifiedAnimationEffects) return;

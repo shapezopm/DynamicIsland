@@ -28,6 +28,7 @@ public sealed class Equalizer : FrameworkElement
     int _bars = 5, _few = 5;
     double _open;
     bool _dots;
+    bool _prism;
     double[] _levels, _targets;
     int[] _bandOfBar, _barOfBand;
     BandMeter _closed, _opened;
@@ -121,6 +122,17 @@ public sealed class Equalizer : FrameworkElement
         }
     }
 
+    public bool Prism
+    {
+        get => _prism;
+        set
+        {
+            if (value == _prism) return;
+            _prism = value;
+            InvalidateVisual();
+        }
+    }
+
     public double Level(int band) => _levels[_barOfBand[band]];
 
     public bool Tick(float[]? spectrum, double peak, bool playing, double t, double dt)
@@ -191,6 +203,11 @@ public sealed class Equalizer : FrameworkElement
         if (w <= 0 || h <= 0) return;
 
         Color fill = Fill.Color;
+        if (_prism)
+        {
+            DrawPrism(dc, fill, w, h);
+            return;
+        }
         double standing = Few + (_bars - Few) * _open;
         double gap = (w - standing * BarWidth) / Math.Max(standing - 1, 1), x = 0;
         for (int bar = 0; bar < _bars; bar++)
@@ -202,6 +219,37 @@ public sealed class Equalizer : FrameworkElement
                 else DrawBar(dc, fill, x, h, _levels[bar], presence);
             }
             x += presence * (BarWidth + gap);
+        }
+    }
+
+    void DrawPrism(DrawingContext dc, Color fill, double width, double height)
+    {
+        int count = Math.Min(9, _levels.Length);
+        if (count < 2) return;
+        double step = (width - 4) / (count - 1), middle = height / 2;
+        double amplitude = (height - 3) * .85;
+        var upper = new Point[count];
+        var lower = new Point[count];
+        for (int i = 0; i < count; i++)
+        {
+            double x = 2 + i * step;
+            double extent = amplitude * (.08 + _levels[_barOfBand[i]] * .38);
+            upper[i] = new Point(x, middle - extent);
+            lower[i] = new Point(x, middle + extent);
+        }
+        var geometry = new StreamGeometry();
+        using (var path = geometry.Open())
+        {
+            path.BeginFigure(upper[0], true, true);
+            foreach (var point in upper.Skip(1)) path.LineTo(point, true, false);
+            foreach (var point in lower.Reverse()) path.LineTo(point, true, false);
+        }
+        geometry.Freeze();
+        dc.DrawGeometry(_shades.Of(fill, .16), new Pen(_shades.Of(fill, .9), Math.Max(1, height * .052)), geometry);
+        for (int i = 0; i < count - 1; i++)
+        {
+            double strength = .25 + Math.Max(_levels[_barOfBand[i]], _levels[_barOfBand[i + 1]]) * .65;
+            dc.DrawLine(new Pen(_shades.Of(fill, strength), Math.Max(1, height * .052)), upper[i], lower[i + 1]);
         }
     }
 

@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 
 namespace DynamicIsland;
@@ -18,6 +19,15 @@ public partial class MainWindow
         var button = (ToggleButton)sender;
         var part = Enum.Parse<MiniComponent>((string)button.Tag);
         Settings.MiniComponents = button.IsChecked == true ? Settings.MiniComponents | part : Settings.MiniComponents & ~part;
+        UpdateClock();
+    }
+
+    void MiniClockFormat_Click(object sender, RoutedEventArgs e)
+    {
+        bool use24Hours = MiniClockFormatSegments.PickUnderPointer() == 1;
+        if (Settings.Clock24Hour == use24Hours) return;
+        Settings.Clock24Hour = use24Hours;
+        RefreshClockAlarmRows();
         UpdateClock();
     }
 
@@ -52,7 +62,7 @@ public partial class MainWindow
     {
         var values = new List<string>(3);
         bool hours = parts.HasFlag(MiniComponent.Hours);
-        if (hours) values.Add(now.ToString(Settings.Clock24Hour ? "HH" : "h", CultureInfo.InvariantCulture));
+        if (hours) values.Add(now.ToString(Settings.Clock24Hour ? "HH" : "%h", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Minutes)) values.Add(now.ToString("mm", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Seconds)) values.Add(now.ToString("ss", CultureInfo.InvariantCulture));
         string clock = string.Join(":", values);
@@ -62,14 +72,20 @@ public partial class MainWindow
     void UpdateMiniIsland(DateTime now, WeatherService.Report? weather)
     {
         MiniComponent parts = Settings.MiniComponents;
+        MiniComponent clockParts = parts;
+        if (FullscreenClock)
+        {
+            clockParts &= MiniComponent.Hours | MiniComponent.Minutes | MiniComponent.Seconds;
+            if (clockParts == 0) clockParts = MiniComponent.Hours | MiniComponent.Minutes;
+        }
         MiniSettingsState.Text = parts != 0 ? "Вкл" : "Выкл";
-        string clock = MiniClockText(now, parts);
+        string clock = MiniClockText(now, clockParts);
         IdleClock.Text = clock;
         IdleClock.Visibility = clock.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         IdleWeekday.Text = Russian.TextInfo.ToTitleCase(now.ToString("ddd", Russian));
-        IdleWeekday.Visibility = parts.HasFlag(MiniComponent.Weekday) ? Visibility.Visible : Visibility.Collapsed;
+        IdleWeekday.Visibility = !FullscreenClock && parts.HasFlag(MiniComponent.Weekday) ? Visibility.Visible : Visibility.Collapsed;
         bool wantWeather = parts.HasFlag(MiniComponent.Weather);
-        bool showWeather = wantWeather && !Settings.MiniWeatherSeparate && weather is not null;
+        bool showWeather = !FullscreenClock && wantWeather && !Settings.MiniWeatherSeparate && weather is not null;
         bool weatherInBubble = wantWeather && Settings.MiniWeatherSeparate && weather is not null;
         bool bubbleChanged = _miniWeatherInBubble != weatherInBubble;
         _miniWeatherInBubble = weatherInBubble;
@@ -105,7 +121,9 @@ public partial class MainWindow
         MiniHours.IsChecked = parts.HasFlag(MiniComponent.Hours);
         MiniMinutes.IsChecked = parts.HasFlag(MiniComponent.Minutes);
         MiniSeconds.IsChecked = parts.HasFlag(MiniComponent.Seconds);
-        MiniHourValue.Text = now.ToString("HH");
+        MiniHourValue.Text = MiniClockText(now, MiniComponent.Hours);
+        MiniClockFormatSegments.Set(Settings.Clock24Hour ? 1 : 0, MiniSettingsView.IsVisible);
+        AutomationProperties.SetName(MiniClockFormatRow, Settings.Clock24Hour ? "Формат: 24 часа" : "Формат: 12 часов");
         MiniMinuteValue.Text = now.ToString("mm");
         MiniSecondValue.Text = now.ToString("ss");
         MiniWeatherSegments.Set(Settings.MiniWeatherSeparate ? 1 : 0, MiniSettingsView.IsVisible);

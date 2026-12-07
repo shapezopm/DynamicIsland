@@ -40,24 +40,13 @@ public sealed class Cover : Grid
 
     static DoubleAnimation MakeCoverSettle()
     {
-        var settle = new DoubleAnimation(0.08, 0, Motion.Ms(230))
+        var settle = new DoubleAnimation(0.035, 0, Motion.Ms(480))
         {
-            EasingFunction = new OutBackEase(),
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
             FillBehavior = FillBehavior.Stop,
         };
         settle.Freeze();
         return settle;
     }
 
-    sealed class OutBackEase : EasingFunctionBase
-    {
-        protected override double EaseInCore(double progress)
-        {
-            // Anime.js outBack uses Robert Penner's back easing with 1.7 overshoot.
-            double remaining = 1 - progress;
-            return 1 - remaining * remaining * (2.7 * remaining - 1.7);
-        }
-
-        protected override Freezable CreateInstanceCore() => new OutBackEase();
-    }
 }

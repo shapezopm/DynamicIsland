@@ -51,6 +51,7 @@ public sealed class Lyric : FrameworkElement
     bool _partingQueued, _partingReady;
     bool _current, _active;
     Color? _paintAccent;
+    Color _textAccent;
     SolidColorBrush? _glowBrush;
     const int ShadeSteps = 32;
 
@@ -326,6 +327,7 @@ public sealed class Lyric : FrameworkElement
             if (_paintAccent != accent)
             {
                 _paintAccent = accent;
+                _textAccent = LyricFxPaint.ReadablePlayerAccent(accent);
                 Array.Fill(_letterSteps, -1);
                 _glowBrush = null;
             }
@@ -417,7 +419,7 @@ public sealed class Lyric : FrameworkElement
         dc.Pop();
     }
 
-    Brush LetterBrush(double shade) => LyricFxPaint.LetterBrush(this, shade);
+    Brush LetterBrush(double shade) => LyricFxPaint.LetterBrush(_textAccent, shade);
 
     static SolidColorBrush Frozen(Color color)
     {

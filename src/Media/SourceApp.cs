@@ -7,7 +7,7 @@ using System.Windows.Automation;
 
 namespace DynamicIsland;
 
-static class SourceApp
+static partial class SourceApp
 {
     const uint GW_OWNER = 4;
     const int SW_RESTORE = 9;
@@ -94,7 +94,31 @@ static class SourceApp
         }
     }
 
-    public static async Task BringToFrontAsync(string appId, string title, string artist = "")
+    internal static Task ShowBrowserWindowAsync(string appId) => Task.Run(async () =>
+    {
+        IntPtr foreground = GetForegroundWindow();
+        var windows = Windows(appId).Where(w => IsWindowVisible(w) && !Native.IsToolWindow(w)).ToArray();
+        if (windows.Length == 0 && IsBrowserSource(appId))
+        {
+            string processName = Name(appId).Trim().ToLowerInvariant() switch
+            {
+                "zen" or "zen browser" => "zen",
+                "firefox" or "mozilla firefox" => "firefox",
+                "chrome" or "google chrome" => "chrome",
+                "edge" or "microsoft edge" => "msedge",
+                _ => Path.GetFileNameWithoutExtension(appId),
+            };
+            foreach (var process in Process.GetProcessesByName(processName))
+            {
+                using (process)
+                    if (process.MainWindowHandle != IntPtr.Zero) windows = [.. windows, process.MainWindowHandle];
+            }
+        }
+        if (windows.Contains(foreground) || windows.Length == 0) return;
+        await ActivateWindowAsync(new Destination(windows[0], null, appId, Browser: true)).ConfigureAwait(false);
+    });
+
+    public static async Task BringToFrontAsync(string appId, string title, string artist = "", bool tabOnly = false)
     {
         if (appId.Length == 0) return;
         Task<Destination> prepared = PreparedDestination(appId, title, artist, out bool reused);
@@ -111,6 +135,7 @@ static class SourceApp
                 candidate = await PreparedDestination(appId, title, artist, out _).ConfigureAwait(false);
                 confirmed = await ConfirmDestinationAsync(candidate, title, artist).ConfigureAwait(false);
             }
+            if (tabOnly && !confirmed) return;
             long lookupMs = timing.ElapsedMilliseconds;
             bool restoreTab = !confirmed && candidate.Browser && IsIconic(candidate.Window);
             await ActivateWindowAsync(candidate).ConfigureAwait(false);
@@ -140,6 +165,38 @@ static class SourceApp
             await Task.Delay(50).ConfigureAwait(false);
         }
         return false;
+    }
+
+    internal static string? FindMusicIntegration(string appId, string title, string artist, bool reportOtherSite = false)
+    {
+        if (DesktopMusicService(appId) is { } desktop) return desktop;
+
+        var target = FindDestination(appId, title, artist);
+        if (!target.Browser || !IsWindow(target.Window)) return null;
+        var documents = AutomationElement.FromHandle(target.Window).FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+        var found = new HashSet<string>();
+        foreach (AutomationElement document in documents)
+        {
+            string label = document.Current.Name;
+            if (TabTitleScore(label, title, artist) == 0
+                && (target.TabName is null || !SameName(label, target.TabName))) continue;
+            if (!Uri.TryCreate(AccessibleValue(document), UriKind.Absolute, out var address)
+                || address.Scheme != Uri.UriSchemeHttps) continue;
+            string? service = address.Host switch
+            {
+                "soundcloud.com" or "www.soundcloud.com" => "SoundCloud",
+                "music.youtube.com" => "YouTube Music",
+                "open.spotify.com" => "Spotify",
+                "music.yandex.ru" or "music.yandex.com" => "Яндекс Музыка",
+                "vk.com" or "vk.ru" when address.AbsolutePath.StartsWith("/music", StringComparison.Ordinal)
+                    || address.AbsolutePath.StartsWith("/audio", StringComparison.Ordinal) => "VK Музыка",
+                "music.vk.com" => "VK Музыка",
+                _ => reportOtherSite ? "" : null,
+            };
+            if (service != null) found.Add(service);
+        }
+        return found.Count == 1 ? found.Single() : null;
     }
 
     static Destination FindDestination(string appId, string title, string artist)
@@ -187,7 +244,7 @@ static class SourceApp
 
         if (owned.Length > 0) return new Destination(owned[0].Handle, null, appId, Browser: true);
         if (browsers.Length == 0) return new Destination(FindWindowByTitle(title), null, appId);
-        return new Destination(IntPtr.Zero, null, appId);
+        return new Destination(IntPtr.Zero, null, appId, Browser: true);
     }
 
     static async Task<bool> ConfirmDestinationAsync(Destination destination, string title, string artist)
@@ -223,7 +280,11 @@ static class SourceApp
     static async Task ActivateWindowAsync(Destination destination)
     {
         IntPtr window = destination.Window;
-        if (window == IntPtr.Zero) { Launch(destination.AppId); return; }
+        if (window == IntPtr.Zero)
+        {
+            if (!destination.Browser && !IsBrowserSource(destination.AppId)) Launch(destination.AppId);
+            return;
+        }
         // SW_RESTORE already asks Windows to activate the window. Give that request
         // time to complete before sending a separate foreground request.
         if (IsIconic(window) && ShowWindowAsync(window, SW_RESTORE))
@@ -352,6 +413,13 @@ static class SourceApp
         or "opera.exe" or "vivaldi.exe" or "chromium.exe" or "librewolf.exe"
         or "waterfox.exe" or "opera_gx.exe";
 
+    internal static bool IsBrowserSource(string appId) => IsBrowserExecutable(appId)
+        || appId.StartsWith("Chrome._crx_", StringComparison.OrdinalIgnoreCase)
+        || appId.StartsWith("MSEdge._crx_", StringComparison.OrdinalIgnoreCase)
+        || Name(appId).Trim().ToLowerInvariant() is "zen" or "zen browser" or "firefox" or "mozilla firefox"
+            or "chrome" or "google chrome" or "edge" or "microsoft edge" or "brave" or "opera" or "opera gx"
+            or "vivaldi" or "chromium" or "librewolf" or "waterfox";
+
     static Destination FindTabByTrack(IntPtr window, IEnumerable<Destination> tabs, string title, string artist)
     {
         if (title.Length < 3) return default;
@@ -366,9 +434,18 @@ static class SourceApp
             foreach (AutomationElement document in documents)
             {
                 var matchingTabs = byName[document.Current.Name].Take(2).ToArray();
+                if (matchingTabs.Length == 0
+                    && Uri.TryCreate(AccessibleValue(document), UriKind.Absolute, out var address)
+                    && SoundCloudWaveform.IsSite(address)
+                    && document.FindFirst(TreeScope.Descendants, new PropertyCondition(
+                        AutomationElement.NameProperty, "Current track: " + title, PropertyConditionFlags.IgnoreCase)) != null)
+                    matchingTabs = tabs.Where(tab => tab.TabName?.Contains("SoundCloud", StringComparison.OrdinalIgnoreCase) == true)
+                        .Take(2).ToArray();
                 if (matchingTabs.Length != 1) continue;
                 var content = document.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.NameProperty, title, PropertyConditionFlags.IgnoreCase));
+                    new OrCondition(
+                        new PropertyCondition(AutomationElement.NameProperty, title, PropertyConditionFlags.IgnoreCase),
+                        new PropertyCondition(AutomationElement.NameProperty, "Current track: " + title, PropertyConditionFlags.IgnoreCase)));
                 bool hasArtist = artist.Length > 0 && document.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.NameProperty, artist, PropertyConditionFlags.IgnoreCase)) != null;
                 if (content != null && (artist.Length == 0 || hasArtist))
@@ -396,6 +473,32 @@ static class SourceApp
              parent != null; parent = TreeWalker.RawViewWalker.GetParent(parent))
             if (parent.Current.ControlType == ControlType.Document) return true;
         return false;
+    }
+
+    internal static Uri? FindFilmPage(string source, string title, CancellationToken token)
+    {
+        var documentType = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
+        var pages = new HashSet<Uri>();
+        foreach (IntPtr window in Windows(source).Where(IsWindowVisible).Take(8))
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var documents = AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, documentType);
+                foreach (AutomationElement document in documents.Cast<AutomationElement>().Take(48))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!Uri.TryCreate(AccessibleValue(document), UriKind.Absolute, out Uri? page)
+                        || !FilmPagePoster.IsPage(page) || IsInsideDocument(document)
+                        || !FilmPagePoster.MatchesTitle(document.Current.Name, title)) continue;
+
+                    pages.Add(new Uri(page.GetLeftPart(UriPartial.Path)));
+                    if (pages.Count > 1) return null;
+                }
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or COMException or ArgumentException) { }
+        }
+        return pages.SingleOrDefault();
     }
 
     internal static Uri? FindSoundCloudTrack(TrackSnapshot track, CancellationToken token, bool allowOtherBrowser = false)
@@ -432,7 +535,7 @@ static class SourceApp
                     if (badgeTitle is not null && badgeArtist is not null
                         && SameName(badgeTitle.Current.Name.Trim().Replace("Current track: ", "", StringComparison.OrdinalIgnoreCase), track.Title.Trim())
                         && MatchesSoundCloudArtist(badgeArtist.Current.Name, track.Artist)
-                        && SoundCloudWaveform.TryTrackAddress(AccessibleValue(badgeTitle), out Uri? badgeTrack))
+                        && SoundCloudWaveform.TryPlayerTrackAddress(AccessibleValue(badgeTitle), out Uri? badgeTrack))
                     {
                         if (!allowOtherBrowser) return badgeTrack;
                         currentBadgeTracks.Add(badgeTrack!);
@@ -444,7 +547,7 @@ static class SourceApp
                         continue;
                     }
                     AutomationElement? current = document.FindFirst(TreeScope.Descendants, currentTrack);
-                    if (current != null && SoundCloudWaveform.TryTrackAddress(AccessibleValue(current), out Uri? playing))
+                    if (current != null && SoundCloudWaveform.TryPlayerTrackAddress(AccessibleValue(current), out Uri? playing))
                         return playing;
                     // The player's accessible title can lag behind the system media session.
                     // A matching track link on the feed is still usable after metadata verification.
@@ -469,33 +572,53 @@ static class SourceApp
         return possible.Count == 1 ? possible.Single() : null;
     }
 
-    internal enum SoundCloudLike { Unknown, Unliked, Liked, Pending, SignInRequired, TrackButtonMissing }
+    internal enum SoundCloudLike { Unknown, Unliked, Liked, SignInRequired, TrackButtonMissing, ArtistMismatch }
 
     internal readonly record struct SoundCloudPlayer(Uri Track, SoundCloudLike State);
 
-    internal static SoundCloudPlayer? ReadSoundCloudPlayer(TrackSnapshot track, Uri? requestedTrack = null, SoundCloudLike? desiredState = null)
+    internal static SoundCloudPlayer? ReadSoundCloudPlayer(TrackSnapshot track, Uri? requestedTrack = null,
+        SoundCloudLike? desiredState = null, CancellationToken token = default, bool verifiedAddress = false)
     {
         if (string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist)) return null;
+        string trackTitle = track.Title.Trim();
         var matches = new Dictionary<string, (IntPtr Window, Uri Track, AutomationElement Document, AutomationElement Title, AutomationElement Button)>();
+        var unverified = new HashSet<Uri>();
+        var missingControl = new HashSet<Uri>();
         var documents = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
         var links = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink);
         var buttons = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
-        foreach (IntPtr window in Windows(track.SourceApp).Where(IsWindowVisible).Take(8))
+        var namedLinks = new AndCondition(links, new OrCondition(
+            new PropertyCondition(AutomationElement.NameProperty, trackTitle, PropertyConditionFlags.IgnoreCase),
+            new PropertyCondition(AutomationElement.NameProperty, "Current track: " + trackTitle, PropertyConditionFlags.IgnoreCase)));
+        var linkCache = new CacheRequest();
+        linkCache.Add(AutomationElement.NameProperty);
+        linkCache.Add(AutomationElement.ClassNameProperty);
+        var sourceWindows = Windows(track.SourceApp).Where(IsWindowVisible).Take(8).ToArray();
+        foreach (IntPtr window in sourceWindows.Length > 0 ? sourceWindows : SoundCloudWindows(track, detached: true))
         {
+            token.ThrowIfCancellationRequested();
             GetWindowThreadProcessId(window, out uint process);
             if (!IsBrowserProcess(process)) continue;
             try
             {
                 var root = AutomationElement.FromHandle(window);
-                foreach (AutomationElement document in root.FindAll(TreeScope.Descendants, documents).Cast<AutomationElement>().Take(48))
+                foreach (AutomationElement document in root.FindAll(TreeScope.Descendants, documents).Cast<AutomationElement>())
                 {
+                    token.ThrowIfCancellationRequested();
                     if (!Uri.TryCreate(AccessibleValue(document), UriKind.Absolute, out var page) || !SoundCloudWaveform.IsSite(page))
                         continue;
-                    foreach (AutomationElement title in document.FindAll(TreeScope.Descendants, links))
+                    AutomationElementCollection candidates;
+                    using (linkCache.Activate())
                     {
-                        if (!HasClass(title, "playbackSoundBadge__titleLink") ||
-                            !SameName(title.Current.Name.Replace("Current track: ", "", StringComparison.OrdinalIgnoreCase).Trim(), track.Title.Trim()) ||
-                            !SoundCloudWaveform.TryTrackAddress(AccessibleValue(title), out var address) ||
+                        candidates = document.FindAll(TreeScope.Descendants, namedLinks);
+                        if (!candidates.Cast<AutomationElement>().Any(link => HasClass(link.Cached.ClassName, "playbackSoundBadge__titleLink")))
+                            candidates = document.FindAll(TreeScope.Descendants, links);
+                    }
+                    foreach (AutomationElement title in candidates)
+                    {
+                        if (!HasClass(title.Cached.ClassName, "playbackSoundBadge__titleLink") ||
+                            !SameName(title.Cached.Name.Replace("Current track: ", "", StringComparison.OrdinalIgnoreCase).Trim(), trackTitle) ||
+                            !SoundCloudWaveform.TryPlayerTrackAddress(AccessibleValue(title), out var address) ||
                             (requestedTrack is not null && requestedTrack != address)) continue;
 
                         var badge = TreeWalker.RawViewWalker.GetParent(title);
@@ -504,16 +627,31 @@ static class SourceApp
                         if (badge is null || badge.Equals(document)) continue;
                         var artist = badge.FindAll(TreeScope.Descendants, links).Cast<AutomationElement>()
                             .FirstOrDefault(link => HasClass(link, "playbackSoundBadge__lightLink"));
-                        if (artist is null || !MatchesSoundCloudArtist(artist.Current.Name, track.Artist)) continue;
+                        if (!(verifiedAddress && requestedTrack is not null)
+                            && (artist is null || !MatchesSoundCloudArtist(artist.Current.Name, track.Artist)))
+                        {
+                            if (requestedTrack is null && desiredState is null)
+                                unverified.Add(address!);
+                            continue;
+                        }
                         var like = badge.FindAll(TreeScope.Descendants, buttons).Cast<AutomationElement>()
                             .Where(button => HasClass(button, "playbackSoundBadge__like")).ToArray();
-                        if (like.Length != 1) continue;
+                        if (like.Length != 1)
+                        {
+                            missingControl.Add(address!);
+                            continue;
+                        }
                         matches.TryAdd(string.Join(",", like[0].GetRuntimeId()), (window, address!, document, title, like[0]));
+                        if (matches.Count > 1) return null;
                     }
                 }
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or ArgumentException or InvalidOperationException) { }
         }
+        if (matches.Count == 0 && unverified.Count == 1)
+            return new(unverified.Single(), SoundCloudLike.ArtistMismatch);
+        if (matches.Count == 0 && missingControl.Count == 1)
+            return new(missingControl.Single(), SoundCloudLike.TrackButtonMissing);
         if (matches.Count != 1) return null;
 
         var player = matches.Values.Single();
@@ -522,21 +660,37 @@ static class SourceApp
             var account = player.Document.FindAll(TreeScope.Descendants, buttons).Cast<AutomationElement>()
                 .Any(button => HasClass(button, "header__userNavUsernameButton"));
             if (!account) return new(player.Track, SoundCloudLike.SignInRequired);
-            SoundCloudLike state = SoundCloudButtonState(player.Button.Current.Name, HasClass(player.Button, "sc-button-selected"));
+            SoundCloudLike state = ReadSoundCloudButton(player.Button);
             if (!ShouldChangeSoundCloudLike(state, desiredState)) return new(player.Track, state);
 
+            token.ThrowIfCancellationRequested();
             if (!player.Button.Current.IsEnabled
-                || SoundCloudButtonState(player.Button.Current.Name, HasClass(player.Button, "sc-button-selected")) != state
-                || !SoundCloudWaveform.TryTrackAddress(AccessibleValue(player.Title), out var current) || current != player.Track
+                || ReadSoundCloudButton(player.Button) != state
+                || !SoundCloudWaveform.TryPlayerTrackAddress(AccessibleValue(player.Title), out var current) || current != player.Track
                 || !TryInvokeSoundCloudButton(player.Button, player.Window))
                 return new(player.Track, SoundCloudLike.TrackButtonMissing);
-            return new(player.Track, SoundCloudLike.Pending);
+
+            // Read the same control after invocation. Re-scan once only if the page replaces it.
+            int[] confirmationDelays = [0, 60, 100, 160, 260, 420, 600, 800];
+            foreach (int delay in confirmationDelays)
+            {
+                if (delay > 0 && token.WaitHandle.WaitOne(delay)) token.ThrowIfCancellationRequested();
+                if (!SoundCloudWaveform.TryPlayerTrackAddress(AccessibleValue(player.Title), out current) || current != player.Track)
+                    return null;
+                state = ReadSoundCloudButton(player.Button);
+                if (state == desiredState) return new(player.Track, state);
+            }
+            return new(player.Track, state);
         }
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
         {
+            if (desiredState is not null) return ReadSoundCloudPlayer(track, player.Track, token: token, verifiedAddress: verifiedAddress);
             return new(player.Track, SoundCloudLike.TrackButtonMissing);
         }
     }
+
+    static SoundCloudLike ReadSoundCloudButton(AutomationElement button)
+        => SoundCloudButtonState(button.Current.Name, HasClass(button, "sc-button-selected"));
 
     static bool TryInvokeSoundCloudButton(AutomationElement button, IntPtr browser)
     {
@@ -557,15 +711,27 @@ static class SourceApp
             }
         }
 
-        // UI Automation Invoke can activate a browser window.
-        if (!button.TryGetCurrentPattern(InvokePattern.Pattern, out object action) || Native.ForegroundWindow != browser)
+        if (!button.TryGetCurrentPattern(InvokePattern.Pattern, out object action))
             return false;
         ((InvokePattern)action).Invoke();
         return true;
     }
 
     static bool HasClass(AutomationElement element, string cssClass) =>
-        element.Current.ClassName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(cssClass, StringComparer.Ordinal);
+        HasClass(element.Current.ClassName, cssClass);
+
+    static bool HasClass(string classes, string name)
+    {
+        int offset = 0;
+        while (offset < classes.Length)
+        {
+            int next = classes.IndexOf(' ', offset);
+            if (next < 0) next = classes.Length;
+            if (classes.AsSpan(offset, next - offset).SequenceEqual(name)) return true;
+            offset = next + 1;
+        }
+        return false;
+    }
 
     internal static bool ShouldChangeSoundCloudLike(SoundCloudLike current, SoundCloudLike? desired) =>
         (current, desired) is (SoundCloudLike.Unliked, SoundCloudLike.Liked) or (SoundCloudLike.Liked, SoundCloudLike.Unliked);

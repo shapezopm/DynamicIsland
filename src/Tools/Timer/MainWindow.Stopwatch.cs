@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -23,19 +24,36 @@ public partial class MainWindow
     bool StopwatchShortcutActive()
     {
         if (_textEntryOpen || _lyricsEditorOpen) return false;
-        if (_view == View.ClockStopwatch) return Island.IsVisible;
+        if (_view == View.ClockStopwatch) return Island.IsMouseOver;
         if (_panel != Panel.None || !ClockStopwatchInIsland) return false;
-        if (_view == View.StopwatchCompact) return Island.IsMouseOver;
-        return BubbleStopwatch.IsVisible && BubbleStopwatch.Opacity > 0.5
-            && (BubbleStopwatch.IsMouseOver || Settings.ClockActivitiesInline && Island.IsMouseOver);
+        return HoveredCompactClock() == Panel.ClockStopwatch;
     }
+
+    Panel HoveredCompactClock()
+    {
+        if (InlineClockRail.IsMouseOver) return BubblePointerPanel(InlineClockRail, Mouse.GetPosition(InlineClockRail));
+        if (Bubble.IsMouseOver) return BubblePointerPanel(Bubble, Mouse.GetPosition(Bubble));
+        return Island.IsMouseOver ? CompactClockPanel(_view) : Panel.None;
+    }
+
+    bool TimerShortcutActive() => _countdown.IsActive && !_textEntryOpen && !_lyricsEditorOpen &&
+        (_view == View.TimerBig && Island.IsMouseOver || _panel == Panel.None && HoveredCompactClock() == Panel.Timer);
 
     void QueueStopwatchLap()
     {
-        if (!_clockStopwatch.IsRunning || !StopwatchShortcutActive()) return;
+        if (!ClockStopwatchActive || !StopwatchShortcutActive()) return;
         Dispatcher.InvokeAsync(() =>
         {
-            if (_clockStopwatch.IsRunning && StopwatchShortcutActive()) RecordClockLap();
+            RecordClockLap();
+        }, DispatcherPriority.Input);
+    }
+
+    void QueueStopwatchReset()
+    {
+        if (!ClockStopwatchActive || !StopwatchShortcutActive()) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (ClockStopwatchActive) ResetClockStopwatch();
         }, DispatcherPriority.Input);
     }
 
@@ -50,13 +68,12 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    void ClockStopwatchReset_Click(object sender, RoutedEventArgs e)
+    void ClockStopwatchReset_Click(object sender, RoutedEventArgs e) => ResetClockStopwatch();
+
+    void ClockStopwatchLap_Click(object sender, RoutedEventArgs e) => RecordClockLap();
+
+    void ResetClockStopwatch()
     {
-        if (_clockStopwatch.IsRunning)
-        {
-            RecordClockLap();
-            return;
-        }
         _clockStopwatch.Reset();
         _clockLastLap = TimeSpan.Zero;
         _clockLapCount = 0;
@@ -69,6 +86,8 @@ public partial class MainWindow
 
     void RecordClockLap()
     {
+        if (!ClockStopwatchActive) return;
+
         long ticks = _clockStopwatch.Elapsed.Ticks;
         var total = TimeSpan.FromTicks(ticks - ticks % StopwatchCentisecondTicks);
         TimeSpan split = total - _clockLastLap;
@@ -120,6 +139,7 @@ public partial class MainWindow
     {
         bool running = _clockStopwatch.IsRunning;
         UpdateCompactStopwatch();
+        SyncMenuClockActivities();
         StopwatchCompactText.Opacity = BubbleStopwatchText.Opacity = running ? 1 : PausedOpacity;
         TimeSpan elapsed = _clockStopwatch.Elapsed;
         ClockStopwatchText.Text = FormatClockStopwatch(elapsed);
@@ -133,28 +153,38 @@ public partial class MainWindow
             SwapIcons(running ? ClockStopwatchPlayMark : ClockStopwatchPauseMark,
                 running ? ClockStopwatchPauseMark : ClockStopwatchPlayMark, animate);
         }
-        bool twoButtons = running || elapsed > TimeSpan.Zero;
-        bool wasTwoButtons = ClockStopwatchReset.Visibility == Visibility.Visible;
-        ClockStopwatchReset.Visibility = twoButtons ? Visibility.Visible : Visibility.Collapsed;
-        if (twoButtons != wasTwoButtons)
+        bool showActions = running || elapsed > TimeSpan.Zero;
+        bool actionsWereVisible = ClockStopwatchLap.Visibility == Visibility.Visible;
+        if (showActions != actionsWereVisible)
         {
+            var visibility = showActions ? Visibility.Visible : Visibility.Collapsed;
+            ClockStopwatchReset.Visibility = ClockStopwatchLap.Visibility = visibility;
             double previousWidth = ClockStopwatchToggle.Width;
-            double width = twoButtons ? 36 : 72;
+            double width = showActions ? 36 : 72;
             ClockStopwatchToggle.Width = width;
             ClockStopwatchToggle.BeginAnimation(WidthProperty, animate
                 ? new DoubleAnimation(previousWidth, width, Ms(240)) { EasingFunction = SlideEase, FillBehavior = FillBehavior.Stop }
                 : null);
-            if (twoButtons && animate)
-                ClockStopwatchReset.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Ms(185)));
+            if (showActions && animate)
+            {
+                ShowStopwatchAction(ClockStopwatchLap, 0);
+                ShowStopwatchAction(ClockStopwatchReset, 45);
+            }
         }
 
-        ClockStopwatchLapMark.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-        ClockStopwatchResetMark.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
         string mainAction = running ? "Пауза" : elapsed == TimeSpan.Zero ? "Старт" : "Продолжить";
-        string secondAction = running ? "Круг" : "Сбросить";
         AutomationProperties.SetName(ClockStopwatchToggle, mainAction);
-        AutomationProperties.SetName(ClockStopwatchReset, secondAction);
         ClockStopwatchToggle.ToolTip = mainAction;
-        ClockStopwatchReset.ToolTip = secondAction;
+        ClockStopwatchReset.ToolTip = "Сбросить";
+        ClockStopwatchLap.ToolTip = "Поставить метку";
+    }
+
+    static void ShowStopwatchAction(Button button, int delay)
+    {
+        var offset = new TranslateTransform();
+        button.RenderTransform = offset;
+        offset.BeginAnimation(TranslateTransform.XProperty,
+            Delayed(12, 0, Ms(delay).TimeSpan, Ms(220).TimeSpan, SlideEase));
+        button.BeginAnimation(OpacityProperty, Delayed(0, 1, Ms(delay).TimeSpan, Ms(175).TimeSpan));
     }
 }

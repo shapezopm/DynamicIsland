@@ -17,7 +17,8 @@ public sealed class LineBar : FrameworkElement
     const double MinThickness = 2, RestThickness = 6;
     const double BulgeThickness = 8, BulgeReach = 28;
     const double LiftThickness = 12, LitAheadOpacity = 0.45, DimmedShare = 0.45;
-    const double WaveThickness = 10, WaveSpeed = 800;
+    const double WaveHeight = 7, WavePitch = 102;
+    internal const double WaveCyclesPerSecond = 1.65;
     const double TipFontSize = 12, TipPadding = 10, TipHeight = 22, TipLift = 4, TipRise = 4;
 
     static readonly Brush TipBack = Shades.Frozen(new SolidColorBrush(Color.FromArgb(0xF0, 0x24, 0x24, 0x24)));
@@ -33,24 +34,22 @@ public sealed class LineBar : FrameworkElement
         public string? Text { get; } = text;
         public double Center => (Left + Right) / 2;
         public Spring Rise { get; } = new(RestThickness);
-        public bool Raised { get; set; }
     }
-
-    readonly record struct Ripple(double At, double From, bool Swelling);
 
     readonly Shades _shades = new();
     readonly List<Column> _columns = [];
-    readonly List<Ripple> _ripples = [];
     readonly Spring _focus = new(0, 300, 30), _tipShown = new(0, 300, 30), _tipX = new(0, 420, 32);
 
     double[] _starts = [];
     string[] _texts = [];
     double _fill, _thickness = RestThickness;
     double _columnsWidth = -1;
+    Geometry? _solidShape;
+    double _solidMiddle;
     bool _columnsStale = true;
     SeekHover _hover = SeekHover.Magnifier;
-    double _time, _lastX;
-    bool _pointed, _swollen;
+    double _wavePhase, _lastX;
+    bool _pointed;
     int _pointedColumn = -1;
     string _tipText = "";
 
@@ -82,6 +81,7 @@ public sealed class LineBar : FrameworkElement
         {
             if (value == _thickness) return;
             _thickness = value;
+            _solidShape = null;
             InvalidateVisual();
         }
     }
@@ -108,56 +108,66 @@ public sealed class LineBar : FrameworkElement
         double width = ActualWidth;
         if (width <= 0) return;
 
-        if (_columnsStale || width != _columnsWidth) BuildColumns(width);
+        bool redraw = _columnsStale || width != _columnsWidth;
+        if (redraw) BuildColumns(width);
         if (Solid && hover == SeekHover.Lift) hover = SeekHover.Magnifier;
         if (hover != _hover)
         {
             _hover = hover;
-            _ripples.Clear();
-            _pointed = _swollen = false;
-            foreach (Column column in _columns)
-            {
-                column.Raised = false;
-                TuneRise(column);
-            }
+            _pointed = false;
+            foreach (Column column in _columns) TuneRise(column);
         }
 
-        _time += dt;
         bool pointed = pointer.HasValue;
         double x = Math.Clamp(pointer ?? _lastX, 0, width);
-        if (pointed != _pointed)
+        if (hover == SeekHover.Wave && pointed)
         {
-            _pointed = pointed;
-            _ripples.Add(new Ripple(_time, x, pointed));
+            _wavePhase = _pointed ? (_wavePhase + dt * WaveCyclesPerSecond) % 1 : 0;
+            _lastX = _pointed ? _lastX + (x - _lastX) * Math.Min(1, dt * 13) : x;
+            x = _lastX;
         }
-        if (pointed) _lastX = x;
-        _pointedColumn = pointed ? ColumnAt(x) : -1;
+        else if (pointed) _lastX = x;
+        _pointed = pointed;
+        int columnAt = pointed ? ColumnAt(x) : -1;
+        redraw |= columnAt != _pointedColumn;
+        _pointedColumn = columnAt;
 
         foreach (Column column in _columns)
         {
             column.Rise.Target = RiseFor(column, x);
-            column.Rise.Advance(dt);
+            if (AdvanceChanged(column.Rise, dt))
+            {
+                redraw = true;
+                _solidShape = null;
+            }
         }
-        ForgetPassedRipples(width);
-
         bool lifting = _hover == SeekHover.Lift && _pointedColumn >= 0;
         string? text = lifting ? _columns[_pointedColumn].Text : null;
         if (text != null)
         {
             if (_tipShown.Value < 0.01) _tipX.Snap(_columns[_pointedColumn].Center);
             _tipX.Target = _columns[_pointedColumn].Center;
+            redraw |= !string.Equals(_tipText, text, StringComparison.Ordinal);
             _tipText = text;
         }
         _focus.Target = lifting ? 1 : 0;
         _tipShown.Target = text != null ? 1 : 0;
-        _focus.Advance(dt);
-        _tipShown.Advance(dt);
-        _tipX.Advance(dt);
-        InvalidateVisual();
+        redraw |= AdvanceChanged(_focus, dt);
+        redraw |= AdvanceChanged(_tipShown, dt);
+        redraw |= AdvanceChanged(_tipX, dt);
+        if (redraw) InvalidateVisual();
+    }
+
+    static bool AdvanceChanged(Spring spring, double dt)
+    {
+        double before = spring.Value;
+        spring.Advance(dt);
+        return before != spring.Value;
     }
 
     void BuildColumns(double width)
     {
+        _solidShape = null;
         _columns.Clear();
         _columnsWidth = width;
         _columnsStale = false;
@@ -172,20 +182,7 @@ public sealed class LineBar : FrameworkElement
             for (int i = 0; i < edges.Count - 1; i++)
                 _columns.Add(new Column(edges[i], edges[i + 1], TextWithin(edges[i], edges[i + 1], width)));
         }
-        foreach (Column column in _columns)
-        {
-            column.Raised = _swollen;
-            TuneRise(column);
-        }
-    }
-
-    void ForgetPassedRipples(double width)
-    {
-        while (_ripples.Count > 0 && _time - _ripples[0].At >= width / WaveSpeed)
-        {
-            _swollen = _ripples[0].Swelling;
-            _ripples.RemoveAt(0);
-        }
+        foreach (Column column in _columns) TuneRise(column);
     }
 
     void TuneRise(Column column)
@@ -214,22 +211,19 @@ public sealed class LineBar : FrameworkElement
     double RiseFor(Column column, double x) => _hover switch
     {
         SeekHover.Lift => _pointedColumn >= 0 && _columns[_pointedColumn] == column ? LiftThickness : RestThickness,
-        SeekHover.Wave => Raise(column) ? WaveThickness : RestThickness,
+        SeekHover.Wave => _pointed
+            ? RestThickness + WaveHeight * RipplePulse(column.Center - x, _wavePhase, WavePitch) : RestThickness,
         _ => _pointed ? RestThickness + BulgeThickness * Math.Exp(-Math.Pow(DistanceTo(column, x) / BulgeReach, 2)) : RestThickness,
     };
 
     double DistanceTo(Column column, double x) =>
         Solid ? Math.Abs(column.Center - x) : Math.Max(0, Math.Max(column.Left - x, x - column.Right));
 
-    bool Raise(Column column)
+    internal static double RipplePulse(double offset, double phase, double pitch)
     {
-        for (int i = _ripples.Count - 1; i >= 0; i--)
-        {
-            if (_time - _ripples[i].At < Math.Abs(column.Center - _ripples[i].From) / WaveSpeed) continue;
-            column.Raised = _ripples[i].Swelling;
-            break;
-        }
-        return column.Raised;
+        double travel = Math.Abs(offset) / pitch;
+        double crest = 0.5 + 0.5 * Math.Cos(Math.Tau * (travel - phase));
+        return crest * crest / (1 + 0.35 * travel * travel);
     }
 
     double ThicknessOf(Column column) => Math.Max(MinThickness, Math.Max(_thickness, column.Rise.Value));
@@ -259,7 +253,12 @@ public sealed class LineBar : FrameworkElement
 
     void RenderSolid(DrawingContext dc, double width, double middle, double fill)
     {
-        Geometry shape = SolidShape(width, middle);
+        if (_solidShape is null || middle != _solidMiddle)
+        {
+            _solidShape = SolidShape(width, middle);
+            _solidMiddle = middle;
+        }
+        Geometry shape = _solidShape;
         dc.DrawGeometry(Shades.White(UnplayedOpacity), null, shape);
         if (fill <= 0) return;
 

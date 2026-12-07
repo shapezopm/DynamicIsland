@@ -2,13 +2,14 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace DynamicIsland;
 
 public partial class MainWindow
 {
-    bool _lyricsSourceDiagnostics;
-    const double SourcesWidth = 360, SourcesHeight = 306, DiagnosticsWidth = 420, DiagnosticsHeight = 460;
+    const double MaxVisibleSourceRowsHeight = 3 * 48;
+    static readonly JsonSerializerOptions LyricsReportOptions = new() { WriteIndented = true };
 
     void RefreshLyricsSourceButton(LyricsResult result)
     {
@@ -23,8 +24,6 @@ public partial class MainWindow
     {
         e.Handled = true;
         if (CurrentLyricsResult().Track is null) return;
-        _lyricsSourceDiagnostics = false;
-        // Leaving the report earlier (by the island timeout) must not keep text entry open.
         SetTextEntry(false);
         RefreshLyricsSourcePanel();
         ShowPanel(Panel.LyricsSources);
@@ -36,13 +35,17 @@ public partial class MainWindow
         LyricsResult result = CurrentLyricsResult();
         TrackSnapshot? track = result.Track;
         TrackSnapshot? lookup = _lyrics.SearchTrack ?? track;
-        LyricsSourcesTitle.Text = lookup is null ? "Трек сменился" : lookup.Artist + " — " + lookup.Title;
+        LyricsSourcesTitle.Text = lookup is null ? "Трек сменился"
+            : string.IsNullOrWhiteSpace(lookup.Artist) ? lookup.Title : lookup.Artist + " — " + lookup.Title;
         LyricsSourcesTitle.ToolTip = track is null ? null : "Исходные данные: " + track.Artist + " — " + track.Title;
+        LyricsCandidate[] candidates = _lyrics.Candidates;
+        bool spotify = result.Candidate?.ProviderId == SourceApp.SpotifyLyricsProvider;
         LyricsSourceRows.Children.Clear();
         if (track is not null)
         {
-            // Галочка стоит: снятие отключает текст для трека. Галочка снята: возвращает автовыбор.
-            AddSourceRow("Автоматически", !_lyrics.HasManualSelection && !_lyrics.IsOff, true,
+            bool automatic = !_lyrics.HasManualSelection && !_lyrics.IsOff;
+            bool sourceMarked = spotify || candidates.Any(candidate => SameLyricsSource(candidate, result.Candidate));
+            AddSourceRow("Автоматически", automatic && !sourceMarked, true,
                 async () =>
                 {
                     if (!_lyrics.HasManualSelection && !_lyrics.IsOff)
@@ -52,50 +55,40 @@ public partial class MainWindow
                         return;
                     }
                     await _lyrics.UseAutomaticAsync(track);
-                }, "Лучший доступный текст");
-            foreach (LyricsCandidate candidate in _lyrics.Candidates)
-                AddSourceRow(candidate.ProviderId + " · " + (LyricsMatcher.Manual(_lyrics.SearchTrack ?? track, candidate).Status
+                }, automatic && sourceMarked ? "Автовыбор включён" : "Лучший доступный текст");
+            foreach (LyricsCandidate candidate in candidates)
+                AddSourceRow(candidate.ProviderId + " · " + (LyricsMatcher.Manual(lookup ?? track, candidate).Status
                     is LyricsStatus.Synced or LyricsStatus.AwaitingVerification ? "по строкам" : "обычный текст"),
                     SameLyricsSource(candidate, result.Candidate), LyricsSearchPreferences.ValidCandidate(candidate),
                     () => { _lyrics.SelectCandidate(track, candidate); }, candidate.Artist + " — " + candidate.Title);
+            if (spotify)
+                AddSourceRow(SourceApp.SpotifyLyricsProvider + " · обычный текст", true, false,
+                    () => { }, "Резервный текст из открытой панели Spotify");
         }
-        if (_lyrics.Candidates.Length == 0)
+        if (candidates.Length == 0 && !spotify)
             LyricsSourceRows.Children.Add(new Border
             {
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(14, 255, 255, 255)),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255)),
-                BorderThickness = new(1), CornerRadius = new(12), Margin = new(2, 3, 2, 3), Padding = new(12, 10, 12, 10),
+                Margin = new(3, 3, 3, 3), Padding = new(9, 6, 9, 6),
                 Child = new TextBlock
                 {
                     Text = _lyrics.IsSearchingSources ? "Поиск продолжается…" : result.Status == LyricsStatus.RateLimited
                         ? "Источник ограничил запросы. Повторим позже" : result.Status == LyricsStatus.ProviderError
-                        ? "Источник временно недоступен" : "Подходящих вариантов пока нет",
+                        ? "Источник временно недоступен" : track is not null && SourceApp.DesktopMusicService(track.SourceApp) == "Spotify"
+                        ? "Если текст есть в Spotify, откройте его кнопкой «Текст» в приложении." : "Подходящих вариантов пока нет",
                     Foreground = _dim, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
                 },
             });
         LyricsSourceRetry.IsEnabled = track is not null && !_lyrics.HasManualSelection && !_lyrics.IsOff && !_lyrics.IsSearchingSources
             && (result.RetryAt is null || result.RetryAt <= DateTimeOffset.UtcNow);
-        LyricsSourceOriginal.IsEnabled = track is not null && result.Candidate is not null;
-        LyricsSourceScroll.Visibility = _lyricsSourceDiagnostics ? Visibility.Collapsed : Visibility.Visible;
-        LyricsSourceDiagnostics.Visibility = _lyricsSourceDiagnostics ? Visibility.Visible : Visibility.Collapsed;
-        LyricsDiagnosticsCaption.Visibility = _lyricsSourceDiagnostics ? Visibility.Visible : Visibility.Collapsed;
-        LyricsSourceActions.Visibility = _lyricsSourceDiagnostics ? Visibility.Collapsed : Visibility.Visible;
-        LyricsDiagnosticsCopy.Visibility = _lyricsSourceDiagnostics ? Visibility.Visible : Visibility.Collapsed;
-        LyricsSourceDiagnosticAction.Content = _lyricsSourceDiagnostics ? "К источникам" : "Диагностика";
-        if (_lyricsSourceDiagnostics)
+        LyricsSourceOriginal.Visibility = track is not null && result.Candidate is not null
+            ? Visibility.Visible : Visibility.Collapsed;
+        LyricsSourceEditText.Visibility = LyricsPresentation.TextForResult(result).Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        LyricsSourceRows.Measure(new Size(330, double.PositiveInfinity));
+        double height = 172 + Math.Clamp(Math.Ceiling(LyricsSourceRows.DesiredSize.Height), 44, MaxVisibleSourceRowsHeight);
+        if (LyricsSourcesView.Height != height)
         {
-            string report = JsonSerializer.Serialize(_lyrics.Diagnostics.Snapshot(), new JsonSerializerOptions { WriteIndented = true });
-            // Assigning identical text again would drop the selection the user is copying from.
-            if (LyricsSourceDiagnostics.Text != report) LyricsSourceDiagnostics.Text = report;
-        }
-        double width = _lyricsSourceDiagnostics ? DiagnosticsWidth : SourcesWidth;
-        double height = _lyricsSourceDiagnostics ? DiagnosticsHeight : 164 + Math.Min(142, LyricsSourceRows.Children.Count * 58);
-        if (LyricsSourcesView.Width != width || LyricsSourcesView.Height != height)
-        {
-            LyricsSourcesView.Width = width;
             LyricsSourcesView.Height = height;
-            // The island shape is fixed per view (as FitRecordSetPage does); the report needs its own size.
-            PillShapes[View.LyricsSources] = _lyricsSourceDiagnostics ? new(width, height, 34) : new(SourcesWidth, SourcesHeight, 34);
             if (_view == View.LyricsSources) UpdateTargets();
         }
     }
@@ -112,23 +105,27 @@ public partial class MainWindow
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(28) });
         var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         copy.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold,
-            Foreground = System.Windows.Media.Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+            Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
         if (!string.IsNullOrWhiteSpace(hint))
             copy.Children.Add(new TextBlock { Text = hint, FontSize = 10.5, Foreground = _dim,
                 TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 2, 0, 0) });
         grid.Children.Add(copy);
-        var check = new TextBlock { Text = selected ? "✓" : "", FontSize = 15,
-            Foreground = System.Windows.Media.Brushes.White, HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(check, 1);
-        grid.Children.Add(check);
+        if (selected)
+        {
+            var check = new Icon { Kind = Glyph.Check, Fill = Brushes.White, Width = 14, Height = 14,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(check, 1);
+            grid.Children.Add(check);
+        }
         var row = new Button { Style = (Style)FindResource("SourceOptionButton"), Content = grid,
-            IsEnabled = enabled, ToolTip = hint, Background = new System.Windows.Media.SolidColorBrush(
-                selected ? System.Windows.Media.Color.FromArgb(48, 255, 255, 255)
-                         : System.Windows.Media.Color.FromArgb(20, 255, 255, 255)),
-            BorderBrush = new System.Windows.Media.SolidColorBrush(
-                selected ? System.Windows.Media.Color.FromArgb(128, 255, 255, 255)
-                         : System.Windows.Media.Color.FromArgb(34, 255, 255, 255)) };
+            IsEnabled = enabled, ToolTip = hint };
+        RowList.SetSuppressHover(row, !enabled);
+        if (selected)
+        {
+            row.Background = Shades.White(.10);
+            row.BorderBrush = Shades.White(.16);
+        }
+        System.Windows.Automation.AutomationProperties.SetName(row, selected ? label + ", выбрано" : label);
         row.Click += (_, e) => { e.Handled = true; action(); };
         LyricsSourceRows.Children.Add(row);
     }
@@ -151,16 +148,45 @@ public partial class MainWindow
     void LyricsDiagnosticsCopy_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (!string.IsNullOrEmpty(LyricsSourceDiagnostics.Text)) Clipboard.SetText(LyricsSourceDiagnostics.Text);
+        try
+        {
+            Clipboard.SetText(LyricsSourceDiagnostics.Text);
+            LyricsDiagnosticsCopy.Content = "Отчёт скопирован";
+        }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            App.Log(ex);
+            LyricsDiagnosticsCopy.Content = "Повторить копирование";
+        }
     }
 
     void LyricsSourceDiagnostic_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _lyricsSourceDiagnostics = !_lyricsSourceDiagnostics;
-        // Refresh first: the field must be visible before it can take keyboard focus for Ctrl+A / Ctrl+C.
-        RefreshLyricsSourcePanel();
-        SetTextEntry(_lyricsSourceDiagnostics, LyricsSourceDiagnostics);
+        LyricsDiagnosticsTitle.Text = LyricsSourcesTitle.Text;
+        RefreshLyricsDiagnostics();
+        LyricsSourceDiagnostics.ScrollToHome();
+        LyricsDiagnosticsCopy.Content = "Скопировать отчёт";
+        ShowPanel(Panel.LyricsDiagnostics);
+        SetTextEntry(true, LyricsSourceDiagnostics);
+    }
+
+    void RefreshLyricsDiagnostics()
+    {
+        string report = JsonSerializer.Serialize(_lyrics.Diagnostics.Snapshot(), LyricsReportOptions);
+        if (LyricsSourceDiagnostics.Text == report) return;
+        int selectionStart = LyricsSourceDiagnostics.SelectionStart;
+        int selectionLength = LyricsSourceDiagnostics.SelectionLength;
+        double scrollOffset = LyricsSourceDiagnostics.VerticalOffset;
+        LyricsSourceDiagnostics.Text = report;
+        LyricsSourceDiagnostics.Select(selectionStart, selectionLength);
+        LyricsSourceDiagnostics.ScrollToVerticalOffset(scrollOffset);
+    }
+
+    void LyricsDiagnosticsBack_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ReturnToLyricsSources();
     }
 
     void LyricsSourceScroll_MouseWheel(object sender, MouseWheelEventArgs e)
@@ -168,5 +194,10 @@ public partial class MainWindow
         if (sender is ScrollViewer scroll) scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta / 3.0);
         else if (sender is TextBox box) box.ScrollToVerticalOffset(box.VerticalOffset - e.Delta / 3.0);
         e.Handled = true;
+    }
+
+    void LyricsSourceScroll_Changed(object sender, ScrollChangedEventArgs e)
+    {
+        if (LyricsSourceRows.IsMouseOver) LyricsSourceRows.FollowPointer();
     }
 }

@@ -58,6 +58,7 @@ public partial class MainWindow
     {
         _countdown.Stop();
         MenuTimer.Text = "";
+        SyncMenuClockActivities();
         SetUrgent(false);
     }
 
@@ -101,6 +102,7 @@ public partial class MainWindow
         string text = $"{seconds / 60}:{seconds % 60:00}";
         bool widthChanged = BubbleText.Text.Length != text.Length;
         TimerText.Text = BubbleText.Text = BigTimer.Text = MenuTimer.Text = text;
+        SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline) UpdateTargets();
 
         SetUrgent(seconds <= UrgentSeconds);
@@ -325,7 +327,7 @@ public partial class MainWindow
     {
         var rail = (Border)sender;
         e.Handled = true;
-        Panel panel = BubblePointerPanel(rail, e);
+        Panel panel = BubblePointerPanel(rail, e.GetPosition(rail));
         if (panel == Panel.None) return;
 
         _pressedBubble = rail;
@@ -343,7 +345,7 @@ public partial class MainWindow
         Vector moved = rail.PointToScreen(e.GetPosition(rail)) - _bubblePressPoint;
         DpiScale dpi = VisualTreeHelper.GetDpi(rail);
         bool click = Math.Max(Math.Abs(moved.X) / dpi.DpiScaleX, Math.Abs(moved.Y) / dpi.DpiScaleY) <= DragThreshold
-            || BubblePointerPanel(rail, e) == panel;
+            || BubblePointerPanel(rail, e.GetPosition(rail)) == panel;
         _pressedBubble = null;
         if (rail.IsMouseCaptured) rail.ReleaseMouseCapture();
         if (!click)
@@ -365,9 +367,8 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    Panel BubblePointerPanel(Border rail, MouseEventArgs e)
+    Panel BubblePointerPanel(Border rail, Point at)
     {
-        Point at = e.GetPosition(rail);
         if (!new Rect(rail.RenderSize).Contains(at)) return Panel.None;
 
         double width = rail.RenderSize.Width - rail.Padding.Left - rail.Padding.Right;

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>DynamicIsland Music</title>
+  <link rel="stylesheet" href="music.css">
+</head>
+<body>
+  <header>
+    <span class="icon" aria-hidden="true">♫</span>
+    <h1>DynamicIsland Music</h1>
+  </header>
+  <div class="connection" id="connection" data-state="idle">
+    <span id="status" role="status">Проверяю подключение…</span>
+  </div>
+  <form>
+    <div id="pairing">
+      <label for="code">Код подключения</label>
+      <input id="code" type="password" maxlength="64" required autocomplete="off" spellcheck="false"
+             placeholder="Вставьте код из острова" aria-describedby="code-error">
+      <p class="error" id="code-error" role="alert" hidden></p>
+      <button class="primary">Подключить</button>
+    </div>
+    <button id="disconnect" type="button" hidden>Отключить браузер</button>
+  </form>
+  <div class="handoff">
+    <label><input id="auto-pause" type="checkbox" disabled> Автопауза других вкладок</label>
+    <label><input id="all-sites" type="checkbox" disabled> Сайты вне списка</label>
+    <p id="handoff-status" role="status" hidden></p>
+  </div>
+  <script src="music.js"></script>
+</body>
+</html>

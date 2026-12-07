@@ -9,13 +9,13 @@ using Microsoft.Win32;
 
 namespace DynamicIsland;
 
-// Big lyrics container: opened from the small lyrics shelf in the player.
+// The lyrics editor is opened from the sources page.
 // Edits are kept in memory for the song until the island restarts; they never touch the timing of synced lines.
 public partial class MainWindow
 {
     const int FineAdvanceMs = LyricsOffsetStore.StepMs, CoarseAdvanceMs = 500;
-    const string LyricsNoteIdle = "Текст можно править. Тайминг строк при этом не меняется.";
-    const string LyricsNoteEdited = "Текст изменён. Правки хранятся до перезапуска острова.";
+    const string LyricsNoteIdle = "Правки сохраняют тайминг строк.";
+    const string LyricsNoteEdited = "Правки действуют до перезапуска.";
     static readonly UTF8Encoding Utf8WithBom = new(true);
 
     sealed record LyricsEdit(string Title, string Artist, string Album, string SourceApp, string Document, string Text)
@@ -34,14 +34,6 @@ public partial class MainWindow
     static bool SameSong(TrackSnapshot a, TrackSnapshot b) => a.Title == b.Title && a.Artist == b.Artist
         && a.Album == b.Album && a.SourceApp == b.SourceApp;
 
-    // ---- small shelf: the "Полный текст" chip and the per-track timing buttons
-
-    void ShowEditorChip(LyricsPresentation presentation)
-    {
-        PlayerLyricFullAction.Visibility = presentation.CanOpenEditor ? Visibility.Visible : Visibility.Collapsed;
-        PlayerLyricFullAction.Content = "Полный текст";
-    }
-
     void SyncLyricAdjust(LyricsPresentation presentation)
     {
         SyncLyricAdvance();
@@ -50,7 +42,9 @@ public partial class MainWindow
         if (PlayerLyricSyncBox.Visibility != visibility) PlayerLyricSyncBox.Visibility = visibility;
         if (!available) return;
         string label = DescribeAdvance(_lyricAdvanceMs);
-        if (!Equals(PlayerLyricAdvanceValue.Content, label)) PlayerLyricAdvanceValue.Content = label;
+        if (PlayerLyricAdvanceLabel.Text != label) PlayerLyricAdvanceLabel.Text = label;
+        PlayerLyricLater.IsEnabled = _lyricAdvanceMs > -LyricsOffsetStore.MaximumAdvanceMs;
+        PlayerLyricEarlier.IsEnabled = _lyricAdvanceMs < LyricsOffsetStore.MaximumAdvanceMs;
     }
 
     static string DescribeAdvance(int milliseconds) => (milliseconds > 0 ? "+" : milliseconds < 0 ? Minus : "")
@@ -87,6 +81,7 @@ public partial class MainWindow
         if (result.Track is not { } track || original.Length == 0) return;
 
         _lyricsEditorRaw = showSource;
+        LyricsEditorBack.Content = showSource ? "Оригинал текста" : "Текст песни";
         _lyricsEditorDocument = LyricsDocumentIdentity.Key(result.Candidate);
         LyricsEditor.IsReadOnly = showSource;
         _lyrics.HoldDocument();
@@ -121,9 +116,9 @@ public partial class MainWindow
     void SyncLyricsEditorNote(string? message = null)
     {
         bool edited = !_lyricsEditorRaw && _lyricsEdit?.Matches(_lyricsEditorTrack, _lyricsEditorDocument) == true;
-        LyricsEditorNote.Text = message ?? (_lyricsEditorRaw ? "Оригинал источника, включая служебные строки. Только чтение." : edited ? LyricsNoteEdited : LyricsNoteIdle);
+        LyricsEditorNote.Text = message ?? (_lyricsEditorRaw ? "Текст источника. Только чтение." : edited ? LyricsNoteEdited : LyricsNoteIdle);
         LyricsEditorReset.IsEnabled = edited;
-        LyricsEditorReset.Opacity = edited ? 1 : 0.4;
+        LyricsEditorReset.Visibility = edited ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void LyricsEditor_TextChanged(object sender, TextChangedEventArgs e)
@@ -141,7 +136,7 @@ public partial class MainWindow
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            ShowPanel(Panel.Player);
+            ReturnToLyricsSources();
         }
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
         {
@@ -159,7 +154,7 @@ public partial class MainWindow
         LyricsEditor.ScrollToVerticalOffset(Math.Clamp(LyricsEditor.VerticalOffset - e.Delta / 120d * 36, 0, maximum));
     }
 
-    void LyricsBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Player);
+    void LyricsBack_Click(object sender, RoutedEventArgs e) => ReturnToLyricsSources();
 
     void LyricsReset_Click(object sender, RoutedEventArgs e)
     {

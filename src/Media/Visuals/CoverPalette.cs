@@ -32,7 +32,7 @@ static class CoverPalette
 
     public static Color[] Around(Color color) => [color, RotateHue(color, NeighborDegrees), RotateHue(color, -NeighborDegrees)];
 
-    static Color[] Extract(BitmapSource source)
+    internal static Color[] Extract(BitmapSource source)
     {
         try
         {

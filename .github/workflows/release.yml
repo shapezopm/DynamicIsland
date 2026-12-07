@@ -47,12 +47,16 @@ jobs:
         shell: pwsh
         run: ./scripts/Package-DiscordPlugins.ps1 -OutputDirectory out
 
+      - name: Package browser extension
+        shell: pwsh
+        run: ./scripts/browser/media-handoff/Package.ps1
+
       - name: Create release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $releaseArgs = @($env:TAG, 'out/DynamicIsland.exe', 'out/Plugins.zip', '--verify-tag', '--title', "Dynamic Island $env:TAG")
+          $releaseArgs = @($env:TAG, 'out/DynamicIsland.exe', 'out/Plugins.zip', 'out/media-handoff/chromium.zip#DynamicIsland Music (Chrome and Edge)', 'out/media-handoff/firefox-unsigned.zip#DynamicIsland Music (Zen and Firefox, temporary)', '--verify-tag', '--title', "Dynamic Island $env:TAG")
           $notesFile = "docs/releases/$env:TAG.md"
           if (Test-Path -LiteralPath $notesFile) {
             gh release create @releaseArgs --notes-file $notesFile

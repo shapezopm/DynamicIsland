@@ -11,7 +11,7 @@ sealed class DrawingSurfaces : IDisposable
     const int D3D_DRIVER_TYPE_HARDWARE = 1, D3D_DRIVER_TYPE_WARP = 5;
     const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20, D3D11_SDK_VERSION = 7;
     const int UpdateSubresourceSlot = 48, SetMultithreadProtectedSlot = 5;
-    const int BytesPerPixel = 4;
+    const int BytesPerPixel = 4, MaxReusableUploadBytes = 512 * 1024;
     static readonly Guid Texture2DId = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
     static readonly Guid MultithreadId = new("9b7e4e00-342c-4106-a19f-4f2704f689f0");
 
@@ -49,19 +49,31 @@ sealed class DrawingSurfaces : IDisposable
     readonly IntPtr _device, _context;
     readonly UpdateSubresourceCall _updateSubresource;
     readonly CompositionGraphicsDevice _graphics;
+    byte[] _uploadPixels = [];
 
     public DrawingSurfaces(Compositor compositor)
     {
-        if (D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_HARDWARE, IntPtr.Zero, D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0, D3D11_SDK_VERSION,
+        // A lyric is rasterized by WPF and uploaded once. Windows Composition draws the sprites.
+        // Using the software upload device avoids keeping the vendor graphics runtime loaded for this overlay.
+        if (D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_WARP, IntPtr.Zero, D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0, D3D11_SDK_VERSION,
                 out _device, out _, out _context) < 0)
-            Marshal.ThrowExceptionForHR(D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_WARP, IntPtr.Zero, D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0,
-                D3D11_SDK_VERSION, out _device, out _, out _context));
+            Marshal.ThrowExceptionForHR(D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_HARDWARE, IntPtr.Zero, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                IntPtr.Zero, 0, D3D11_SDK_VERSION, out _device, out _, out _context));
 
-        ProtectFromOtherThreads();
-        _updateSubresource = Marshal.GetDelegateForFunctionPointer<UpdateSubresourceCall>(Slot(_context, UpdateSubresourceSlot));
-        compositor.As<ICompositorInterop>().CreateGraphicsDevice(_device, out IntPtr graphics);
-        _graphics = CompositionGraphicsDevice.FromAbi(graphics);
-        Marshal.Release(graphics);
+        try
+        {
+            ProtectFromOtherThreads();
+            _updateSubresource = Marshal.GetDelegateForFunctionPointer<UpdateSubresourceCall>(Slot(_context, UpdateSubresourceSlot));
+            compositor.As<ICompositorInterop>().CreateGraphicsDevice(_device, out IntPtr graphics);
+            try { _graphics = CompositionGraphicsDevice.FromAbi(graphics); }
+            finally { Marshal.Release(graphics); }
+        }
+        catch
+        {
+            Marshal.Release(_context);
+            Marshal.Release(_device);
+            throw;
+        }
     }
 
     static IntPtr Slot(IntPtr instance, int index) => Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), index * IntPtr.Size);
@@ -77,7 +89,14 @@ sealed class DrawingSurfaces : IDisposable
     public CompositionDrawingSurface Create(BitmapSource bitmap)
     {
         int width = bitmap.PixelWidth, height = bitmap.PixelHeight, stride = width * BytesPerPixel;
-        var pixels = new byte[stride * height];
+        int bytes = checked(stride * height);
+        byte[] pixels;
+        if (bytes <= MaxReusableUploadBytes)
+        {
+            if (_uploadPixels.Length < bytes) _uploadPixels = new byte[bytes];
+            pixels = _uploadPixels;
+        }
+        else pixels = new byte[bytes];
         bitmap.CopyPixels(pixels, stride, 0);
 
         CompositionDrawingSurface surface = _graphics.CreateDrawingSurface(new Windows.Foundation.Size(width, height),

@@ -3,16 +3,16 @@ namespace DynamicIsland;
 internal static class MediaSessionSelection
 {
     internal static T? Pick<T>(IReadOnlyList<T> sessions, T? current, T? pinned, T? previous,
-        T? latestPlaying, Func<T, bool> playing, Func<T, DateTimeOffset?>? updated = null) where T : class
+        T? newlyPlaying, Func<T, bool> playing, Func<T, DateTimeOffset?>? updated = null,
+        bool retainMissingPrevious = false) where T : class
     {
         T? Present(T? session) => session is null ? null : sessions.FirstOrDefault(item => Equals(item, session));
         if (Present(pinned) is { } pin) return pin;
-        if (Present(latestPlaying) is { } latest && playing(latest)) return latest;
-        if (Present(previous) is { } previousPlaying && playing(previousPlaying)) return previousPlaying;
+        if (Present(newlyPlaying) is { } started && playing(started)) return started;
+        if (Present(previous) is { } retained) return retained;
+        if (retainMissingPrevious && previous is not null) return previous;
         if (Present(current) is { } selected && playing(selected)) return selected;
         if (sessions.FirstOrDefault(playing) is { } active) return active;
-        if (Present(latestPlaying) is { } pausedLatest) return pausedLatest;
-        if (Present(previous) is { } pausedPrevious) return pausedPrevious;
         // Windows may have no current session on startup, or retain an older paused browser tab.
         if (updated is not null)
         {

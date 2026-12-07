@@ -1,20 +1,20 @@
 using System.Windows;
 using System.Windows.Media;
+using System.Globalization;
 
 namespace DynamicIsland;
 
-enum SeekPreviewKind { TrackShape, Lines, Wave, Magnifier, Lift, Ripple }
+enum SeekPreviewKind { TrackShape, Lines, Wave, WaveSwell, WavePulse, WaveRipples, Magnifier, Lift, Ripple, Glow, Relief }
 
 // Анимированная иллюстрация режима полосы трека или эффекта под курсором для плиток настроек.
 // Кадры идут только пока плитка видна: подписка на Rendering снимается при скрытии.
 sealed class SeekPreview : FrameworkElement
 {
     const double Thickness = 6, Padding = 14, KnobRadius = 4;
-    // Волна — те же размеры, что у реальной полосы (WaveBar): длина 32, штрих 3, фаза 4.5 рад/с.
-    const double WavelengthPx = 32, WaveAmplitude = 2.6, StrokePx = 3;
+    const double WaveAmplitude = 2.6, StrokePx = 3;
     const double KnobWidth = 3, KnobHeight = 14, KnobCorner = 1.5, KnobGap = 2;
     const double WaveDimOpacity = 0.45;
-    const double ProgressSpeed = 0.7, SweepSpeed = 0.9, WavePhaseSpeed = 4.5, RippleSpeed = 5;
+    const double ProgressSpeed = 0.7, SweepSpeed = 0.9;
     // Пружина «волна ↔ линия»: тот же критически затухающий отклик, что в WaveBar (рост ~0.43 с, спад ~0.35 с).
     const double RiseStiffness = 182, RiseDamping = 27, FallStiffness = 275, FallDamping = 33;
     const double PlayFrames = 2, PauseFrames = 2, PlayCycle = PlayFrames + PauseFrames;
@@ -25,24 +25,51 @@ sealed class SeekPreview : FrameworkElement
     static readonly Pen DimPen = Shades.Frozen(new Pen(Dim, StrokePx) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
     static readonly Pen WaveDimPen = Shades.Frozen(new Pen(Shades.White(WaveDimOpacity), StrokePx) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
     static readonly float[] TrackExample =
-        [0.16f, 0.44f, 0.59f, 0.35f, 0.81f, 0.69f, 0.42f, 0.12f, 0.22f, 0.39f, 0.71f, 0.52f, 0.73f, 0.46f, 0.58f, 0.77f, 0.49f, 0.33f];
+        [0.29f, 0.43f, 0.62f, 0.55f, 0.76f, 0.65f, 0.48f, 0.35f, 0.45f,
+         0.61f, 0.83f, 0.64f, 0.51f, 0.60f, 0.72f, 0.63f, 0.49f, 0.38f];
 
     double _time;
+    PulseTrace? _pulseTrace;
+    PulsePreset.Paint? _pulsePaint;
+    string _displayMode = "";
     TimeSpan? _lastFrame;
     readonly Spring _energy = new(0, RiseStiffness, RiseDamping);
+    Brush _glowTone = Lit, _glowDim = Shades.White(TrackShapeBar.UnplayedOpacity), _glowHalo = TrackShapeBar.MakeHalo(Colors.White);
 
     public SeekPreview()
     {
         IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) Subscribe();
-            else Unsubscribe();
+            SyncFrames();
         };
+        IsEnabledChanged += (_, _) => SyncFrames();
         Unloaded += (_, _) => Unsubscribe();
     }
 
     public SeekPreviewKind Kind { get; set; }
+
+    internal void SetDisplayMode(string label)
+    {
+        if (_displayMode == label) return;
+        _displayMode = label;
+        InvalidateVisual();
+    }
+
+    internal void Tint(Color color)
+    {
+        if (_glowTone is SolidColorBrush current && current.Color == color) return;
+        _glowTone = Shades.Frozen(new SolidColorBrush(color));
+        _glowDim = Shades.Frozen(new SolidColorBrush(color) { Opacity = TrackShapeBar.UnplayedOpacity });
+        _glowHalo = TrackShapeBar.MakeHalo(color);
+        InvalidateVisual();
+    }
+
+    void SyncFrames()
+    {
+        if (IsVisible && IsEnabled && SystemParameters.ClientAreaAnimation) Subscribe();
+        else Unsubscribe();
+    }
 
     void Subscribe()
     {
@@ -63,12 +90,17 @@ sealed class SeekPreview : FrameworkElement
         double dt = _lastFrame is TimeSpan last ? Math.Clamp((now - last).TotalSeconds, 0, 0.05) : 0;
         _lastFrame = now;
         _time += dt;
-        // Демо-цикл для плитки «Волна»: 2 с играет (волна растёт), 2 с пауза (выравнивается).
-        bool playing = _time % PlayCycle < PlayFrames;
-        _energy.Target = playing ? 1 : 0;
-        if (playing) _energy.Tune(RiseStiffness, RiseDamping);
-        else _energy.Tune(FallStiffness, FallDamping);
-        _energy.Advance(dt);
+        if (Kind == SeekPreviewKind.WavePulse)
+            (_pulseTrace ??= new PulseTrace()).Advance(dt);
+        if (Kind == SeekPreviewKind.Wave)
+        {
+            // Демо-цикл: 2 с играет, 2 с пауза.
+            bool playing = _time % PlayCycle < PlayFrames;
+            _energy.Target = playing ? 1 : 0;
+            if (playing) _energy.Tune(RiseStiffness, RiseDamping);
+            else _energy.Tune(FallStiffness, FallDamping);
+            _energy.Advance(dt);
+        }
         InvalidateVisual();
     }
 
@@ -77,7 +109,8 @@ sealed class SeekPreview : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w <= 0 || h <= 0) return;
 
-        double left = Padding, right = w - Padding, middle = h / 2;
+        double left = Padding, right = w - Padding, middle = h / 2 + (_displayMode.Length > 0 ? 5 : 0);
+        if (right <= left) return;
         // Прогресс плавно ходит туда-обратно; курсор «ездит» по полосе для режимов под курсором.
         double fraction = 0.5 + 0.35 * Math.Sin(_time * ProgressSpeed);
         double progress = left + (right - left) * fraction;
@@ -85,13 +118,31 @@ sealed class SeekPreview : FrameworkElement
         switch (Kind)
         {
             case SeekPreviewKind.TrackShape:
-                TrackShapeBar.Draw(dc, new Rect(left, 0, Math.Max(0, right - left), h), TrackExample, fraction, Lit, Dim);
+                TrackShapeBar.Draw(dc, new Rect(left, 4, Math.Max(0, right - left), Math.Max(0, h - 8)), TrackExample, fraction, _glowTone, _glowDim);
                 break;
             case SeekPreviewKind.Lines: Plain(dc, left, right, middle, progress); Ticks(dc, left, right, middle); break;
-            case SeekPreviewKind.Wave: WavePreview(dc, left, right, middle, progress, h); break;
+            case SeekPreviewKind.Wave: WavePreview(dc, left, right, middle, progress, _energy.Value); break;
+            case SeekPreviewKind.WaveSwell: WavePreview(dc, left, right, middle, left + .8 * (right - left), 1); break;
+            case SeekPreviewKind.WavePulse: WavePreview(dc, left, right, middle, left + .32 * (right - left), 1); break;
+            case SeekPreviewKind.WaveRipples: WavePreview(dc, left, right, middle, left + .29 * (right - left), 1); break;
             case SeekPreviewKind.Magnifier: Bulge(dc, left, right, middle, pointer); break;
             case SeekPreviewKind.Lift: Lift(dc, left, right, middle, pointer); break;
+            case SeekPreviewKind.Glow:
+                TrackShapeBar.Draw(dc, new Rect(left, 4, Math.Max(0, right - left), Math.Max(0, h - 8)),
+                    TrackExample, .48, _glowTone, _glowDim, _glowHalo, .5 + .43 * Math.Sin(_time * 2.4 + .45));
+                break;
+            case SeekPreviewKind.Relief:
+                TrackShapeBar.Draw(dc, new Rect(left, 4, right - left, Math.Max(0, h - 8)),
+                    TrackExample, .48, _glowTone, _glowDim, pointer: .52 + .24 * Math.Sin(_time * 1.9), relief: true);
+                break;
             default: Ripple(dc, left, right, middle, pointer); break;
+        }
+        if (_displayMode.Length > 0)
+        {
+            var label = new FormattedText(_displayMode, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"), 9, Lit, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            double x = (w - label.Width) / 2;
+            dc.DrawText(label, new Point(x, 1));
         }
     }
 
@@ -110,40 +161,41 @@ sealed class SeekPreview : FrameworkElement
             dc.DrawEllipse(Dim, null, new Point(left + (right - left) * i / 6, middle - Thickness / 2 - 5), 1.2, 1.2);
     }
 
-    void WavePreview(DrawingContext dc, double left, double right, double middle, double knob, double height)
+    void WavePreview(DrawingContext dc, double left, double right, double middle, double knob, double energy)
     {
-        // Непройденная часть — ровная приглушённая линия.
-        double restStart = knob + KnobWidth / 2 + KnobGap;
-        if (restStart < right) dc.DrawLine(WaveDimPen, new Point(restStart, middle), new Point(right, middle));
+        bool pulse = Kind == SeekPreviewKind.WavePulse;
+        var preset = PulsePreset.Active;
+        var paint = pulse ? _pulsePaint ??= preset.CreatePaint(Colors.White, .76) : null;
+        double markerWidth = pulse ? preset.Marker : KnobWidth;
+        double restStart = knob + markerWidth / 2 + KnobGap;
+        if (paint is not null)
+            (_pulseTrace ??= new PulseTrace()).DrawUnplayed(dc, paint, restStart, right, middle, scale: .58);
+        else if (Kind == SeekPreviewKind.WaveRipples)
+        {
+            double pointer = restStart + (right - restStart) * (.5 + .21 * Math.Sin(_time * 1.5));
+            WaveBar.DrawRipples(dc, WaveDimPen, restStart, right, middle, pointer, .94, _time * WaveBar.RippleSpeed, .62,
+                fullWidth: _displayMode == "Всегда");
+        }
+        else if (restStart < right)
+            dc.DrawLine(WaveDimPen, new Point(restStart, middle), new Point(right, middle));
 
-        // Пройденная часть — волна, обрезанная перед маркером.
-        double waveEnd = knob - KnobWidth / 2 - KnobGap;
+        double waveEnd = knob - markerWidth / 2 - KnobGap;
         if (waveEnd > left)
         {
-            dc.PushClip(new RectangleGeometry(new Rect(0, 0, waveEnd, height)));
-            dc.DrawGeometry(null, LitPen, WaveShape(left, right, middle));
-            dc.Pop();
+            double lift = Kind == SeekPreviewKind.WaveSwell ? 1 : 0;
+            double x = left + (waveEnd - left) * (.5 + .31 * Math.Sin(_time * 1.25));
+            double scale = Math.Clamp((right - left) / 110, .57, 1);
+            if (energy > 0)
+                dc.DrawGeometry(null, paint?.Played ?? LitPen, WaveBar.WaveShape(left, waveEnd, middle,
+                    (pulse ? preset.Amp * .67 : WaveAmplitude) * energy,
+                    _time * (pulse ? preset.WaveSpeed : WaveBar.PhaseSpeed), Math.Clamp(x, left, waveEnd), lift, scale,
+                    wavelength: pulse ? preset.Wavelength : 32, swell: pulse ? preset.Swell / 100 : 1.4));
+            else dc.DrawLine(LitPen, new Point(left, middle), new Point(waveEnd, middle));
         }
 
         // Маркер — вертикальная скруглённая капсула.
-        dc.DrawRoundedRectangle(Lit, null,
-            new Rect(knob - KnobWidth / 2, middle - KnobHeight / 2, KnobWidth, KnobHeight), KnobCorner, KnobCorner);
-    }
-
-    double WaveY(double x, double middle) =>
-        middle + WaveAmplitude * _energy.Value * Math.Sin(x / WavelengthPx * Math.Tau + _time * WavePhaseSpeed);
-
-    Geometry WaveShape(double left, double right, double middle)
-    {
-        var shape = new StreamGeometry();
-        using (StreamGeometryContext outline = shape.Open())
-        {
-            outline.BeginFigure(new Point(left, WaveY(left, middle)), false, false);
-            for (double x = left + 1; x <= right; x += 1)
-                outline.LineTo(new Point(x, WaveY(x, middle)), true, false);
-        }
-        shape.Freeze();
-        return shape;
+        dc.DrawRoundedRectangle(paint?.Marker ?? Lit, null,
+            new Rect(knob - markerWidth / 2, middle - KnobHeight / 2, markerWidth, KnobHeight), KnobCorner, KnobCorner);
     }
 
     static void Bulge(DrawingContext dc, double left, double right, double middle, double pointer)
@@ -164,14 +216,17 @@ sealed class SeekPreview : FrameworkElement
 
     void Ripple(DrawingContext dc, double left, double right, double middle, double pointer)
     {
-        Func<double, double> swell = x =>
+        const int count = 8;
+        double step = (right - left) / count;
+        double phase = (_time * LineBar.WaveCyclesPerSecond) % 1;
+        double played = left + .56 * (right - left);
+        for (int i = 0; i < count; i++)
         {
-            double d = x - pointer;
-            return Thickness + 6 * Gauss(d, 18) * (0.5 + 0.5 * Math.Cos(d / 4.5 - _time * RippleSpeed));
-        };
-        dc.DrawGeometry(Dim, null, Band(left, right, middle, swell));
-        dc.DrawGeometry(Lit, null, Band(left, pointer, middle, swell));
-        dc.DrawEllipse(Lit, null, new Point(pointer, middle), KnobRadius, KnobRadius);
+            double x = left + (i + .5) * step;
+            double height = Thickness + 7 * LineBar.RipplePulse(x - pointer, phase, 4 * step);
+            var segment = new Rect(left + i * step + .7, middle - height / 2, Math.Max(.2, step - 1.4), height);
+            dc.DrawRoundedRectangle(x < played ? Lit : Dim, null, segment, 1.3, 1.3);
+        }
     }
 
     // Полоса переменной толщины между x0 и x1, центрированная по middle.

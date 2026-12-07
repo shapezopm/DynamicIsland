@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -28,7 +29,7 @@ public partial class MainWindow
     readonly FrameLoop _seekLoop;
     bool _scrubbing;
     double _scrubFraction, _scrubHeldUntil;
-    (int At, int Total) _seekLabel = (NoSeconds, NoSeconds);
+    (int At, int Total, bool Estimated) _seekLabel = (NoSeconds, NoSeconds, false);
     LyricsService.Line[] _seekLinesFrom = [];
     TimeSpan _seekLinesSpan;
     int _seekLinesAdvanceMs;
@@ -119,13 +120,18 @@ public partial class MainWindow
         if (_seekDisplay == SeekDisplay.TrackShape)
         {
             SeekTrackShape.SetProgress(_seekFill.Value / track);
+            var effect = Settings.SeekTrackHover;
+            SeekTrackShape.AdvanceHover(dt, effect != TrackShapeHover.None && SeekArea.IsMouseOver && !_scrubbing
+                ? Mouse.GetPosition(SeekArea).X : null, effect);
         }
         else
         {
             double thickness = Math.Max(_seekHeight.Value, MinSeekHeight);
             double fill = Math.Clamp(_seekFill.Value, 0, track);
             bool wave = _seekDisplay == SeekDisplay.Wave;
-            bool hoverOn = !wave || Settings.SeekHoverOn;
+            bool hoverOn = wave
+                ? Settings.SeekHoverOn || Settings.SeekWavePulse || Settings.SeekWaveRipples
+                : Settings.SeekHover != SeekHover.None;
             double? pointer = hoverOn && (SeekArea.IsMouseOver || _scrubbing) ? Mouse.GetPosition(SeekArea).X : null;
             if (wave)
             {
@@ -135,7 +141,8 @@ public partial class MainWindow
                 double remaining = duration.TotalSeconds - _media.Position.TotalSeconds;
                 double fade = Math.Clamp(remaining / SeekEndFadeSeconds, 0, 1);
                 SeekWave.Taper = known ? fade * fade * (3 - 2 * fade) : 1;
-                SeekWave.Advance(dt, pointer, SeekHover.Magnifier);
+                SeekWave.Advance(dt, pointer, Settings.SeekHoverOn, Settings.SeekWavePulse, Settings.SeekWaveRipples,
+                    always: true, playing: _media.IsPlaying);
             }
             else
             {
@@ -153,12 +160,14 @@ public partial class MainWindow
         AdvancePlayerLyrics(now, dt);
 
         TimeSpan at = SeekLabelPosition(_media.Position, duration, shown, preview);
-        var label = counted ? ((int)at.TotalSeconds, known ? (int)duration.TotalSeconds : NoSeconds) : (NoSeconds, NoSeconds);
+        bool estimated = known && _media.DisplayDuration.Origin == DurationOrigin.ProgressEstimate;
+        var label = counted ? ((int)at.TotalSeconds, known ? (int)duration.TotalSeconds : NoSeconds, estimated)
+            : (NoSeconds, NoSeconds, false);
         if (label == _seekLabel) return true;
 
         _seekLabel = label;
         PosText.Text = counted ? FormatTime(at) : NoTime;
-        RemText.Text = known ? FormatTime(duration) : NoTime;
+        RemText.Text = known ? (estimated ? "≈" : "") + FormatTime(duration) : NoTime;
         return true;
     }
 
@@ -182,12 +191,29 @@ public partial class MainWindow
         if (display == _seekDisplay) return;
 
         _seekDisplay = display;
+        if (display != SeekDisplay.TrackShape) SeekTrackShape.ClearHover();
+        PositionSeekActions();
         if (display == SeekDisplay.TrackShape) StartTrackShapeLookup();
         Duration time = Ms(animate ? 260 : 0);
         SeekTrackShape.BeginAnimation(OpacityProperty, new DoubleAnimation(display == SeekDisplay.TrackShape ? 1 : 0, time));
         SeekLines.BeginAnimation(OpacityProperty, new DoubleAnimation(display == SeekDisplay.Lines ? 1 : 0, time));
         SeekWave.BeginAnimation(OpacityProperty, new DoubleAnimation(display == SeekDisplay.Wave ? 1 : 0, time));
         SeekPlain.BeginAnimation(OpacityProperty, new DoubleAnimation(display == SeekDisplay.Plain ? 1 : 0, time));
+    }
+
+    void SeekActionWidthChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged) PositionSeekActions();
+    }
+
+    void PositionSeekActions()
+    {
+        if (SeekArea is null || SeekArea.ActualWidth <= 0 || PlayerHeadsetAnchor is null) return;
+        double width = SeekArea.ActualWidth;
+        double start = SeekArea.TranslatePoint(default, MediaBigView).X - PlayerLayoutOffset("timeline").X;
+        double inset = _seekDisplay == SeekDisplay.TrackShape ? width / (2 * TrackShapeBar.BarCount) : 0;
+        Canvas.SetLeft(PlayerHeadsetAnchor, start + inset - PlayerHeadsetAnchor.Width / 2);
+        Canvas.SetLeft(SoundCloudHeart, start + width - inset - SoundCloudHeart.Width / 2);
     }
 
     static string FormatTime(TimeSpan t) =>

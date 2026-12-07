@@ -75,7 +75,8 @@ public sealed class Segments : FrameworkElement
     protected override Size MeasureOverride(Size available)
     {
         double widest = _labels.Length == 0 ? 0 : _labels.Max(label => Format(label, Brushes.White).Width);
-        return new Size(Math.Ceiling(widest + CellPadding * 2) * _labels.Length + KnobInset * 2, 0);
+        double width = Math.Ceiling(widest + CellPadding * 2) * _labels.Length + KnobInset * 2;
+        return new Size(Math.Min(width, available.Width), 0);
     }
 
     double CellWidth(double width) => (width - KnobInset * 2) / Math.Max(_labels.Length, 1);

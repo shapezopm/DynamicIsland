@@ -2,16 +2,18 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 
 namespace DynamicIsland;
 
 public partial class MainWindow
 {
-    enum ClockSettingsPage { Main, DateTime, Alarm, Interval, Limit, Key }
+    enum ClockSettingsPage { Main, Interval, Limit, Key }
 
     static readonly int[] SnoozeIntervals = [0, 1, 5, 10, 15, 20, 25, 30];
     static readonly int[] SnoozeLimits = [0, 1, 2, 3, 5, 10];
-    static readonly string[] AlarmKeyActions = ["Выкл", "Отложить", "Выключить"];
+    static readonly string[] AlarmKeyActions = ["Без действия", "Отложить", "Остановить сигнал"];
     static readonly TimeSpan AlarmWarningLead = TimeSpan.FromMinutes(5);
     readonly Dictionary<Guid, DateTimeOffset> _clockAlarmWarnings = [];
     readonly AlarmWakeTimer _clockAlarmWake = new();
@@ -20,20 +22,13 @@ public partial class MainWindow
 
     void InitClockPreferences()
     {
-        foreach (FrameworkElement page in new FrameworkElement[] { ClockSettingsMainPage, ClockSettingsDatePage,
-            ClockSettingsAlarmPage, ClockSettingsChoicesPage })
+        foreach (FrameworkElement page in new FrameworkElement[] { ClockSettingsMainPage, ClockSettingsChoicesPage })
             page.RenderTransform = CreateViewTransforms();
-        EnableSmoothListScroll(ClockSettingsMainPage);
-        EnableSmoothListScroll(ClockSettingsAlarmPage);
+        EnableClockEdgeScroll(ClockSettingsMainPage, ClockSettingsRows);
     }
 
-    FrameworkElement ClockPreferenceView(ClockSettingsPage page) => page switch
-    {
-        ClockSettingsPage.Main => ClockSettingsMainPage,
-        ClockSettingsPage.DateTime => ClockSettingsDatePage,
-        ClockSettingsPage.Alarm => ClockSettingsAlarmPage,
-        _ => ClockSettingsChoicesPage,
-    };
+    FrameworkElement ClockPreferenceView(ClockSettingsPage page) =>
+        page == ClockSettingsPage.Main ? ClockSettingsMainPage : ClockSettingsChoicesPage;
 
     void SetClockSettingsPage(ClockSettingsPage page, bool animate = true)
     {
@@ -42,25 +37,29 @@ public partial class MainWindow
         _clockSettingsPage = page;
         ClockSettingsBack.Content = page switch
         {
-            ClockSettingsPage.DateTime => "ДАТА И ВРЕМЯ",
-            ClockSettingsPage.Alarm => "СИГНАЛ БУДИЛЬНИКА",
-            ClockSettingsPage.Interval => "ПОВТОР СИГНАЛА",
-            ClockSettingsPage.Limit => "ЧИСЛО ОТКЛАДЫВАНИЙ",
-            ClockSettingsPage.Key => "ПРОБЕЛ ПРИ СИГНАЛЕ",
+            ClockSettingsPage.Interval => "Отложить на",
+            ClockSettingsPage.Limit => "Лимит откладываний",
+            ClockSettingsPage.Key => "Пробел при сигнале",
             _ => "НАСТРОЙКИ ЧАСОВ",
         };
-        if (page == ClockSettingsPage.DateTime) UpdateClockPreferenceTime(DateTime.Now);
-        if ((int)page >= (int)ClockSettingsPage.Interval) BuildClockPreferenceChoices(page);
+        if (page == ClockSettingsPage.Main) UpdateClockPreferenceTime(DateTime.Now);
+        if (page is ClockSettingsPage.Interval or ClockSettingsPage.Limit or ClockSettingsPage.Key)
+            BuildClockPreferenceChoices(page);
 
-        FrameworkElement outgoing = ClockPreferenceView(previous), incoming = ClockPreferenceView(page);
-        foreach (ClockSettingsPage item in new[] { ClockSettingsPage.Main, ClockSettingsPage.DateTime,
-            ClockSettingsPage.Alarm, ClockSettingsPage.Interval })
+        ClockSettingsBack.Focusable = true;
+        if (animate && _view == View.ClockSettings)
         {
-            FrameworkElement view = ClockPreferenceView(item);
-            if (view == incoming || animate && view == outgoing) continue;
-            CollapseView(view);
+            FrameworkElement focus = page == ClockSettingsPage.Main ? previous switch
+            {
+                ClockSettingsPage.Interval => ClockSnoozeIntervalRow,
+                ClockSettingsPage.Limit => ClockSnoozeLimitRow,
+                ClockSettingsPage.Key => ClockAlarmKeyRow,
+                _ => ClockSettingsBack,
+            } : ClockSettingsBack;
+            FocusAlarmControl(focus, () => _view == View.ClockSettings && _clockSettingsPage == page);
         }
 
+        FrameworkElement outgoing = ClockPreferenceView(previous), incoming = ClockPreferenceView(page);
         if (!animate || !SystemParameters.ClientAreaAnimation || outgoing == incoming)
         {
             if (outgoing != incoming) CollapseView(outgoing);
@@ -92,27 +91,23 @@ public partial class MainWindow
                 (Func<int, string>)(value => AlarmKeyActions[value]), (Action<int>)(value => Settings.ClockAlarmSpaceAction = value)),
         };
 
-        foreach (int[] pair in values.Chunk(2))
+        ClockSettingsChoicesPage.TileColumns = page == ClockSettingsPage.Key ? 1 : 2;
+        foreach (int value in values)
         {
-            var row = new RowList { Orientation = Orientation.Horizontal, Height = 30, CellHighlightInset = 2,
-                Margin = new Thickness(0, 0, 0, 4) };
-            foreach (int value in pair)
+            var button = new Button
             {
-                var button = new Button
-                {
-                    Style = (Style)FindResource("ClockChoiceButton"), Content = label(value), Margin = new Thickness(2, 0, 2, 0),
-                    Background = value == selected ? AlarmDayOn : Shades.White(0.06),
-                };
-                MarkAlarmOption(button, value == selected);
-                button.Click += (_, _) =>
-                {
-                    apply(value);
-                    RefreshClockPreferenceValues(animate: true);
-                    SetClockSettingsPage(ClockSettingsPage.Alarm);
-                };
-                row.Children.Add(button);
-            }
-            ClockSettingsChoicesPage.Children.Add(row);
+                Style = (Style)FindResource("ClockChoiceButton"), Content = label(value), Height = 33, Margin = new Thickness(2, 0, 2, 4),
+                Background = value == selected ? AlarmDayOn : Shades.White(0.06),
+                FocusVisualStyle = (Style)FindResource("AlarmFocusVisual"),
+            };
+            MarkAlarmOption(button, value == selected);
+            button.Click += (_, _) =>
+            {
+                apply(value);
+                RefreshClockPreferenceValues(animate: true);
+                SetClockSettingsPage(ClockSettingsPage.Main);
+            };
+            ClockSettingsChoicesPage.Children.Add(button);
         }
     }
 
@@ -127,39 +122,42 @@ public partial class MainWindow
 
     void RefreshClockPreferenceValues(bool animate)
     {
-        Clock24HourSwitch.Set(Settings.Clock24Hour, animate);
         ClockWakeSwitch.Set(Settings.ClockWakeAlarm, animate);
         ClockAlarmFadeInSwitch.Set(Settings.ClockAlarmFadeIn, animate);
         ClockAlarmNoticeSwitch.Set(Settings.ClockAlarmNotice, animate);
         ClockSnoozeIntervalText.Text = SnoozeIntervalLabel(Settings.ClockSnoozeMinutes);
         ClockSnoozeLimitText.Text = SnoozeLimitLabel(Settings.ClockSnoozeLimit);
         ClockAlarmKeyText.Text = AlarmKeyActions[Settings.ClockAlarmSpaceAction];
+        ClockWakeRow.IsChecked = Settings.ClockWakeAlarm;
+        ClockAlarmFadeInRow.IsChecked = Settings.ClockAlarmFadeIn;
+        ClockAlarmNoticeRow.IsChecked = Settings.ClockAlarmNotice;
+        AutomationProperties.SetName(ClockSnoozeIntervalRow, $"Отложить на: {ClockSnoozeIntervalText.Text}");
+        AutomationProperties.SetName(ClockSnoozeLimitRow, $"Лимит откладываний: {ClockSnoozeLimitText.Text}");
+        AutomationProperties.SetName(ClockAlarmKeyRow, $"Пробел при сигнале: {ClockAlarmKeyText.Text}");
     }
 
-    void Clock24Hour_Click(object sender, RoutedEventArgs e)
+    void ClockWakeAlarm_Changed(object sender, RoutedEventArgs e)
     {
-        Settings.Clock24Hour = !Settings.Clock24Hour;
-        RefreshClockPreferenceValues(animate: true);
-        RefreshClockAlarmRows();
-        UpdateClock();
-    }
-
-    void ClockWakeAlarm_Click(object sender, RoutedEventArgs e)
-    {
-        Settings.ClockWakeAlarm = !Settings.ClockWakeAlarm;
+        bool enabled = ((ToggleButton)sender).IsChecked == true;
+        if (Settings.ClockWakeAlarm == enabled) return;
+        Settings.ClockWakeAlarm = enabled;
         ArmClockAlarmWake();
         RefreshClockPreferenceValues(animate: true);
     }
 
-    void ClockAlarmFadeIn_Click(object sender, RoutedEventArgs e)
+    void ClockAlarmFadeIn_Changed(object sender, RoutedEventArgs e)
     {
-        Settings.ClockAlarmFadeIn = !Settings.ClockAlarmFadeIn;
+        bool enabled = ((ToggleButton)sender).IsChecked == true;
+        if (Settings.ClockAlarmFadeIn == enabled) return;
+        Settings.ClockAlarmFadeIn = enabled;
         RefreshClockPreferenceValues(animate: true);
     }
 
-    void ClockAlarmNotice_Click(object sender, RoutedEventArgs e)
+    void ClockAlarmNotice_Changed(object sender, RoutedEventArgs e)
     {
-        Settings.ClockAlarmNotice = !Settings.ClockAlarmNotice;
+        bool enabled = ((ToggleButton)sender).IsChecked == true;
+        if (Settings.ClockAlarmNotice == enabled) return;
+        Settings.ClockAlarmNotice = enabled;
         RefreshClockPreferenceValues(animate: true);
     }
 

@@ -44,7 +44,7 @@ internal sealed class PlaybackClock
         get
         {
             if (!HasPosition) return TimeSpan.Zero;
-            TimeSpan elapsed = IsPlaying ? _time.GetElapsedTime(_anchoredAt) : TimeSpan.Zero;
+            TimeSpan elapsed = IsPlaying && !_stalled ? _time.GetElapsedTime(_anchoredAt) : TimeSpan.Zero;
             if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
             return Add(_position, elapsed, Rate);
         }
@@ -78,7 +78,8 @@ internal sealed class PlaybackClock
 
     public bool ApplyTimeline(TimeSpan position, DateTimeOffset updatedAt, TimeSpan? independentDuration = null)
     {
-        if (_hasTimeline && updatedAt == _reportedStamp && position == _reportedPosition && independentDuration == _reportedDuration) return false;
+        if (_hasTimeline && updatedAt == _reportedStamp && position == _reportedPosition && independentDuration == _reportedDuration)
+            return false;
         bool changedWithoutStamp = _hasTimeline && updatedAt == _reportedStamp && position != _reportedPosition;
         DateTimeOffset now = ObserveUtc();
         bool reliableStamp = updatedAt.Year >= EarliestReliableYear

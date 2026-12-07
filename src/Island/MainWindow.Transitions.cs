@@ -42,6 +42,16 @@ public partial class MainWindow
             if (view != incoming && view != outgoing && view.Visibility == Visibility.Visible)
                 CollapseView(view);
         }
+        if (!SystemParameters.ClientAreaAnimation && (IsLikesOrLyricsPage(previous) || IsLikesOrLyricsPage(target)
+            || previous == View.ClockAlarm || target == View.ClockAlarm))
+        {
+            CollapseView(outgoing);
+            CollapseView(incoming);
+            incoming.Opacity = 1;
+            incoming.Visibility = Visibility.Visible;
+            incoming.IsHitTestVisible = true;
+            return;
+        }
         if (previous == View.Weather || target == View.Weather)
         {
             if (outgoing.Visibility == Visibility.Visible) FadeOutWeather(outgoing);
@@ -49,15 +59,20 @@ public partial class MainWindow
             return;
         }
         int direction = MenuDirection(previous, target);
+        bool animateOutgoing = outgoing.Visibility == Visibility.Visible;
         if (direction != 0)
         {
-            if (outgoing.Visibility == Visibility.Visible) SlideOut(outgoing, direction);
+            if (animateOutgoing) SlideOut(outgoing, direction);
             SlideIn(incoming, direction);
             return;
         }
-        if (outgoing.Visibility == Visibility.Visible) FadeOut(outgoing, extraMs);
+        if (animateOutgoing) FadeOut(outgoing, extraMs);
         FadeIn(incoming, extraMs);
     }
+
+    static bool IsLikesOrLyricsPage(View view) =>
+        view is View.LyricsSettings or View.Integrations or View.BrowserMusic or View.BrowserMusicGuide
+            or View.LyricsSources or View.LyricsManual or View.LyricsDiagnostics or View.Lyrics;
 
     void FadeOutWeather(FrameworkElement view)
     {
@@ -150,27 +165,45 @@ public partial class MainWindow
 
         offset.BeginAnimation(TranslateTransform.XProperty, null);
         view.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Ms(100)));
+        SlideRows(view, rows, shift);
+    }
+
+    void SlideRows(FrameworkElement view, UIElementCollection rows, double shift)
+    {
+        _rowSlides.TryGetValue(view, out var previous);
         var active = new List<RowSlide>(rows.Count);
         _rowSlides[view] = active;
+        var lead = TimeSpan.FromMilliseconds(50);
+        var travel = TimeSpan.FromMilliseconds(420);
+        var fade = TimeSpan.FromMilliseconds(200);
         for (int i = 0; i < rows.Count; i++)
         {
             UIElement row = rows[i];
-            Transform? original = row.RenderTransform;
-            var move = new TranslateTransform();
-            Transform display = original is null || original == Transform.Identity ? move : new TransformGroup { Children = { original, move } };
-            active.Add(new RowSlide(row, original, display, move));
-            row.SetCurrentValue(RenderTransformProperty, display);
+            bool resume = previous is not null;
+            RowSlide current;
+            if (previous is not null) current = previous[i];
+            else
+            {
+                Transform? original = row.RenderTransform;
+                var move = new TranslateTransform();
+                Transform display = original is null || original == Transform.Identity ? move : new TransformGroup { Children = { original, move } };
+                current = new RowSlide(row, original, display, move);
+                row.SetCurrentValue(RenderTransformProperty, display);
+            }
+            active.Add(current);
 
-            var slide = Delayed(shift, 0, wait, run, SlideEase);
+            TimeSpan wait = lead + i * RowStagger;
+            double fromX = resume ? current.Shift.X : shift;
+            var slide = Delayed(fromX, 0, wait, travel, SlideEase);
             if (i == rows.Count - 1)
                 slide.Completed += (_, _) =>
                 {
                     if (ReferenceEquals(_rowSlides.GetValueOrDefault(view), active)) ClearRowSlides(view);
                 };
-            move.BeginAnimation(TranslateTransform.XProperty, slide);
-            double opacity = (double)row.GetAnimationBaseValue(OpacityProperty);
-            row.BeginAnimation(OpacityProperty, Delayed(0, opacity, wait, show));
-            wait += RowStagger;
+            current.Shift.BeginAnimation(TranslateTransform.XProperty, slide);
+            double baseOpacity = (double)row.GetAnimationBaseValue(OpacityProperty);
+            double fromOpacity = resume ? row.Opacity : 0;
+            row.BeginAnimation(OpacityProperty, Delayed(fromOpacity, baseOpacity, wait, fade));
         }
     }
 

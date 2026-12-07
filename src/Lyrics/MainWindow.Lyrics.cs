@@ -20,10 +20,10 @@ public partial class MainWindow
     const double PlayerHeight = 176;
     const double PlayerLyricsHeight = 118;
     const double PlayerLineGap = 4;
-    const double UnsungLineOpacity = 0.4;
+    const double UnsungLineOpacity = 0.58;
     const double UnsungLineScale = 0.94;
-    const double UnsungLineBlur = 1.5;
-    const double UnsungPartOpacity = 0.6;
+    const double UnsungLineBlur = 0.85;
+    const double UnsungPartOpacity = 0.80;
     const double LineScrollStagger = 0.04;
     const int VisibleLineRange = 4, BlurredLineRange = 2;
     static readonly TimeSpan LyricBuildBudget = TimeSpan.FromMilliseconds(3);
@@ -80,7 +80,6 @@ public partial class MainWindow
     LyricsService.Line[]? _fullTextLines;
     string? _fullTextPlain;
     string _fullText = "";
-    bool _playerFullText;
 
     TimeSpan LyricTime => LyricTiming.LookupTime(_media.Position, _lyricAdvanceMs);
     Color CompactTrackColor => Settings.CompactTrackAccent is { } color
@@ -102,6 +101,7 @@ public partial class MainWindow
         if (!_lyrics.IsPending && estimate > TimeSpan.Zero && _lyrics.Result.Track is { } track)
             _media.AssumeDuration(estimate, track);
         RefreshLyricsPresentation();
+        if (_panel == Panel.LyricsDiagnostics) RefreshLyricsDiagnostics();
         UpdateLyric();
     }
 
@@ -288,7 +288,7 @@ public partial class MainWindow
         LyricsPresentation presentation = RefreshLyricsPresentation();
         SyncLyricAdjust(presentation);
         double candidateDuration = _lyrics.Result.Candidate?.Duration ?? 0;
-        LyricsService.Line[] lines = TrimmedOutro(VisibleLyricsLines(presentation, _playerFullText),
+        LyricsService.Line[] lines = TrimmedOutro(VisibleLyricsLines(presentation, false),
             candidateDuration, out TimeSpan? documentEnd, out _playerFinal);
         bool documentChanged = !ReferenceEquals(lines, _playerLines);
         _playerLines = lines;
@@ -378,7 +378,6 @@ public partial class MainWindow
             bool documentChanged = trackChanged || !ReferenceEquals(result.Candidate, _playerDocument);
             if (documentChanged)
             {
-                _playerFullText = false;
                 PlayerPlainScroll.ScrollToTop();
             }
             // Position/duration updates create a new result but retain the document.
@@ -399,8 +398,7 @@ public partial class MainWindow
             _playerPresentationResult = result;
             _playerPresentationTrack = result.Track;
             _playerDocument = result.Candidate;
-            ApplyLyricsPresentation(_playerPresentation, _playerFullText, PresentationControls());
-            ShowEditorChip(_playerPresentation);
+            ApplyLyricsPresentation(_playerPresentation, false, PresentationControls());
             if (!_playerPresentation.ShowArea)
             {
                 _playerLines = [];
@@ -414,10 +412,10 @@ public partial class MainWindow
 
     internal sealed record LyricsPresentationControls(FrameworkElement Host, FrameworkElement Timed,
         ScrollViewer Scroll, TextBlock Text, TextBlock Status, TextBlock Message, TextBlock Source,
-        Button Retry, Button Full, Button? CompactRetry = null);
+        Button Retry, Button? CompactRetry = null);
 
     LyricsPresentationControls PresentationControls() => new(PlayerLyricBox, PlayerTimedViewport, PlayerPlainScroll,
-        PlayerPlainText, PlayerLyricStatus, PlayerLyricMessage, PlayerLyricSource, PlayerLyricRetryAction, PlayerLyricFullAction,
+        PlayerPlainText, PlayerLyricStatus, PlayerLyricMessage, PlayerLyricSource, PlayerLyricRetryAction,
         PlayerLyricRetryCompact);
 
     internal static LyricsService.Line[] VisibleLyricsLines(LyricsPresentation presentation, bool fullTextMode)
@@ -456,8 +454,6 @@ public partial class MainWindow
             compact.IsEnabled = presentation.RetryEnabled;
             compact.ToolTip = presentation.RetryTooltip;
         }
-        controls.Full.Visibility = presentation.CanShowFullText ? Visibility.Visible : Visibility.Collapsed;
-        controls.Full.Content = full ? "К строкам" : "Полный текст";
     }
 
     void PlayerPlainScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)

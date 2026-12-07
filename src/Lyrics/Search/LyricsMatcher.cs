@@ -42,8 +42,9 @@ internal static class LyricsMatcher
         string? plain = candidate.PlainLyrics;
         if (string.IsNullOrWhiteSpace(plain) && prepared.HasUsableSync)
             plain = string.Join('\n', candidate.Lines.Select(line => line.Text));
-        return !string.IsNullOrWhiteSpace(plain) && prepared.StructuralReasons.Length == 0
-            ? new(LyricsStatus.Plain, candidate with { PlainLyrics = plain }, None, null, ["UserSelectedPlain"])
+        return IsValidPlainText(plain) && prepared.StructuralReasons.All(reason => reason == "InvalidTiming")
+            ? new(LyricsStatus.Plain, candidate with { PlainLyrics = plain, HasValidSync = false }, None, null,
+                ["UserSelectedPlain", .. prepared.StructuralReasons])
             : new(LyricsStatus.NotFound, null, None, null, ["InvalidManualDocument"]);
     }
 
@@ -151,8 +152,10 @@ internal static class LyricsMatcher
             .ToArray();
         Scored[][] synced = groups.Where(group => group.Any(score => score.SyncUsable))
             .OrderByDescending(group => group[0].CanAuto).ThenByDescending(group => group[0].SyncedScore)
+            .ThenBy(group => group[0].DurationDelta ?? double.MaxValue)
+            .ThenByDescending(group => AlbumMatches(track.Album, group[0].Prepared.Candidate.Album))
             .ThenBy(group => group[0].Prepared.DocumentKey, StringComparer.Ordinal).ToArray();
-        Scored[][] plain = groups.Where(group => group.Any(score => !score.SyncUsable && (!string.IsNullOrWhiteSpace(score.Prepared.Candidate.PlainLyrics)
+        Scored[][] plain = groups.Where(group => group.Any(score => !score.SyncUsable && (score.Prepared.PlainDocumentKey is not null
                 || score.Prepared.HasUsableSync)))
             .OrderByDescending(group => group[0].CanAuto).ThenByDescending(group => group[0].PlainScore)
             .ThenBy(group => group[0].Prepared.DocumentKey, StringComparer.Ordinal).ToArray();
@@ -167,8 +170,8 @@ internal static class LyricsMatcher
             if (best.CanAuto && best.SyncedScore >= MinimumScore)
             {
                 if (CompetingVersionWithoutDuration(identity, best, relevant)) return Decision(LyricsStatus.Ambiguous, leading, "UnverifiedCompetingVersion");
-                // Sync files of the same recording are resolved above; only different versions keep the margin rule.
-                Scored[] rivals = VersionRivals(synced, identity, best).Where(other => !(_autoSync && SameRecording(best, other))).ToArray();
+                Scored[] rivals = VersionRivals(synced, identity, best).Where(other =>
+                    !ConfirmedSameRecording(track, best, other) && !(_autoSync && SameRecording(best, other))).ToArray();
                 if (rivals.Length > 0 && best.SyncedScore - rivals.Max(score => score.SyncedScore) < MinimumMargin)
                     return Decision(LyricsStatus.Ambiguous, leading, "InsufficientMargin");
                 if (instrumentals.Any(group => group[0].CanAuto)) return Decision(LyricsStatus.Ambiguous, leading, "InstrumentalConflict");
@@ -231,8 +234,8 @@ internal static class LyricsMatcher
         if (!usable && (candidate.HasValidSync || candidate.Lines.Length > 0)) reasons.Add("InvalidTiming");
         if (candidate.IsInstrumental && (candidate.Lines.Any(line => !string.IsNullOrWhiteSpace(line.Text))
             || !string.IsNullOrWhiteSpace(candidate.PlainLyrics))) reasons.Add("InstrumentalTextConflict");
-        string? plainDocument = !string.IsNullOrWhiteSpace(candidate.PlainLyrics) && ValidText(candidate.PlainLyrics, 2 * 1024 * 1024)
-            ? "plain:" + HashText(candidate.PlainLyrics) : null;
+        string? plainDocument = IsValidPlainText(candidate.PlainLyrics)
+            ? "plain:" + HashText(candidate.PlainLyrics!) : null;
         if (!string.IsNullOrWhiteSpace(candidate.PlainLyrics) && plainDocument is null) reasons.Add("InvalidPlainText");
         string document = usable ? "synced:" + HashLines(candidate.Lines)
             : plainDocument is not null ? plainDocument
@@ -386,6 +389,10 @@ internal static class LyricsMatcher
         a.TitlePoints == 25 && a.ArtistPoints == 25 && b.TitlePoints == 25 && b.ArtistPoints == 25
         && a.Prepared.Metadata.VersionTags.SequenceEqual(b.Prepared.Metadata.VersionTags);
 
+    static bool ConfirmedSameRecording(TrackSnapshot track, Scored leader, Scored other) =>
+        SameRecording(leader, other) && leader.DurationDelta is <= 2 &&
+        (other.DurationDelta is <= 2 || other.DurationDelta is null && AlbumMatches(track.Album, leader.Prepared.Candidate.Album));
+
     // Experimental: among sync files of one recording the one closest in length to the track leads, without asking.
     static Scored[][] PreferSameRecordingLeader(Scored[][] synced)
     {
@@ -421,7 +428,11 @@ internal static class LyricsMatcher
         var evidence = new LyricsMatchEvidence(best.IdentityScore, best.IdentityWeight / 80d, best.SyncedScore,
             best.TitlePoints, best.ArtistPoints, best.VersionPoints, best.DurationPoints, best.TimingPoints,
             best.ProvenancePoints, best.IdentityWeight, best.SyncedWeight, best.DurationDelta, equivalent);
-        return new(status, keepCandidate ? best.Prepared.Candidate : null,
+        LyricsCandidate? candidate = keepCandidate ? best.Prepared.Candidate : null;
+        if (status == LyricsStatus.Plain && candidate is not null)
+            candidate = candidate with { HasValidSync = false, PlainLyrics = best.Prepared.PlainDocumentKey is not null
+                ? candidate.PlainLyrics : string.Join('\n', candidate.Lines.Select(line => line.Text)) };
+        return new(status, candidate,
             status == LyricsStatus.Synced ? best.Prepared.Candidate.Lines : None, evidence,
             new[] { reason }.Concat(best.Reasons).Distinct(StringComparer.Ordinal).ToArray());
     }
@@ -430,6 +441,8 @@ internal static class LyricsMatcher
         => first.Length > 0 && second.Length > 0 && (Equal(first, second) || Equal(MainArtist(first), MainArtist(second)));
 
     static double LastSungTime(LyricsCandidate candidate) => candidate.Lines.LastOrDefault(line => !string.IsNullOrWhiteSpace(line.Text)).Time.TotalSeconds;
+
+    static bool IsValidPlainText(string? text) => !string.IsNullOrWhiteSpace(text) && ValidText(text, 2 * 1024 * 1024);
 
     // Experimental: a synced document of the same recording with a slightly different length is stretched linearly to
     // the track's own length. This is a guess (no audio is analysed), so it only applies to small length differences.

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -32,6 +34,10 @@ public sealed class ClockWheel : FrameworkElement
     }
 
     public int Count { get; set; } = 60;
+    public bool ExposeAutomationRange { get; set; }
+
+    protected override AutomationPeer? OnCreateAutomationPeer() =>
+        ExposeAutomationRange ? new ClockWheelAutomationPeer(this) : base.OnCreateAutomationPeer();
 
     public event EventHandler? Picked;
     internal event Action<int>? StepRequested;
@@ -77,6 +83,42 @@ public sealed class ClockWheel : FrameworkElement
     {
         AutomationProperties.SetItemStatus(this, Value.ToString("00", CultureInfo.InvariantCulture));
         InvalidateVisual();
+        if (UIElementAutomationPeer.FromElement(this) is ClockWheelAutomationPeer peer)
+            peer.ReportValue(Value);
+    }
+
+    sealed class ClockWheelAutomationPeer(ClockWheel wheel) : FrameworkElementAutomationPeer(wheel), IRangeValueProvider
+    {
+        int _reportedValue = wheel.Value;
+
+        protected override string GetClassNameCore() => nameof(ClockWheel);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Spinner;
+        public override object? GetPattern(PatternInterface patternInterface) =>
+            patternInterface == PatternInterface.RangeValue ? this : base.GetPattern(patternInterface);
+
+        public bool IsReadOnly => false;
+        public double Minimum => 0;
+        public double Maximum => wheel.Count - 1;
+        public double SmallChange => 1;
+        public double LargeChange => 1;
+        public double Value => wheel.Value;
+
+        public void SetValue(double value)
+        {
+            if (!IsEnabled()) throw new ElementNotEnabledException();
+            if (!(value >= Minimum && value <= Maximum) || value != Math.Truncate(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            wheel.Picked?.Invoke(wheel, EventArgs.Empty);
+            wheel.Value = (int)value;
+        }
+
+        public void ReportValue(int value)
+        {
+            if (_reportedValue == value) return;
+            int previous = _reportedValue;
+            _reportedValue = value;
+            RaisePropertyChangedEvent(RangeValuePatternIdentifiers.ValueProperty, (double)previous, (double)value);
+        }
     }
 
     bool Advance(double dt)

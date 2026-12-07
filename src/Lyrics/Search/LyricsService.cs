@@ -13,6 +13,10 @@ sealed class LyricsService : IDisposable
     readonly LyricsCache? _cache;
     readonly LyricsSearchPreferences? _preferences;
     readonly ITrackIdentityResolver? _identityResolver;
+    readonly Func<TrackSnapshot, CancellationToken, Task<LyricsCandidate?>>? _applicationLyrics;
+    LyricsCandidate? _applicationDocument;
+    Task _applicationRefresh = Task.CompletedTask;
+    DateTimeOffset _nextApplicationRead;
     TrackIdentity? _identity;
     LyricsSearchPreference? _preference;
     LyricsCandidate? _selected;
@@ -87,7 +91,7 @@ sealed class LyricsService : IDisposable
     public LyricsService(HttpClient? http = null, TimeProvider? time = null, SynchronizationContext? context = null)
         : this(LyricsSources.Create(Settings.LyricSources, http, time), context, null, time, useCache: false,
             preferences: new(), providerFactory: sources => LyricsSources.Create(sources, http, time), sources: Settings.LyricSources,
-            identityResolver: TrackIdentityResolver.Create())
+            identityResolver: TrackIdentityResolver.Create(), applicationLyrics: SourceApp.ReadSpotifyLyricsAsync)
     {
         _cache = new LyricsCache(time: time, providerPolicy: () => "sources-v2-alternatives:" + (int)_sources);
     }
@@ -95,7 +99,8 @@ sealed class LyricsService : IDisposable
     internal LyricsService(ILyricsProvider provider, SynchronizationContext? context = null,
         LyricsCache? cache = null, TimeProvider? time = null, bool useCache = false,
         LyricsSearchPreferences? preferences = null, Func<LyricSource, ILyricsProvider>? providerFactory = null,
-        LyricSource sources = LyricSource.Default, ITrackIdentityResolver? identityResolver = null)
+        LyricSource sources = LyricSource.Default, ITrackIdentityResolver? identityResolver = null,
+        Func<TrackSnapshot, CancellationToken, Task<LyricsCandidate?>>? applicationLyrics = null)
     {
         _provider = provider;
         _providerFactory = providerFactory;
@@ -105,6 +110,7 @@ sealed class LyricsService : IDisposable
         _cache = useCache ? cache ?? new LyricsCache(time: _time) : null;
         _preferences = preferences;
         _identityResolver = identityResolver;
+        _applicationLyrics = applicationLyrics;
         Diagnostics = new(_time);
     }
 
@@ -348,6 +354,13 @@ sealed class LyricsService : IDisposable
         }
         if (token.IsCancellationRequested || version != Volatile.Read(ref _requestVersion)) return;
         PreparedLyricsPool pool = LyricsMatcher.Prepare(search);
+        LyricsCandidate? applicationDocument = null;
+        if (_applicationLyrics is not null && SourceApp.DesktopMusicService(track.SourceApp) == "Spotify" &&
+            !HasLyrics(LyricsMatcher.Match(lookup, LyricsMatcher.PrepareTrack(lookup), pool)))
+        {
+            try { applicationDocument = await ReadApplicationLyricsAsync(track, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        }
         await PublishOnContextAsync(() =>
         {
             // Cancellation saves work; generation also rejects providers that ignore it.
@@ -356,6 +369,8 @@ sealed class LyricsService : IDisposable
             if (refreshPlain) RememberPlainRefresh(lookup);
             _search = search;
             _pool = pool;
+            _applicationDocument = applicationDocument;
+            _nextApplicationRead = _time.GetUtcNow().AddSeconds(6);
             _cacheSource = cacheSource;
             _searchElapsed = _time.GetElapsedTime(started);
             _providerSearching = false;
@@ -364,6 +379,38 @@ sealed class LyricsService : IDisposable
             Diagnostics.Record(Result, _cacheSource, _searchElapsed, _search.Candidates.Length, _search.Candidates, _track is null ? null : LookupTrack(_track));
             RepeatWhenTimed();
         }).ConfigureAwait(false);
+    }
+
+    internal void PollApplicationLyrics()
+    {
+        if (_applicationLyrics is null || _disposed || !_enabled || IsOff || IsSearchingSources ||
+            _selected is not null || _heldDocument is not null || Result.Candidate is not null ||
+            _track is not { } track || SourceApp.DesktopMusicService(track.SourceApp) != "Spotify" ||
+            !_applicationRefresh.IsCompleted || _time.GetUtcNow() < _nextApplicationRead) return;
+        _nextApplicationRead = _time.GetUtcNow().AddSeconds(6);
+        _applicationRefresh = RefreshApplicationLyricsAsync(track, Volatile.Read(ref _requestVersion), _lifetime.Token);
+    }
+
+    async Task RefreshApplicationLyricsAsync(TrackSnapshot track, int version, CancellationToken token)
+    {
+        LyricsCandidate? document;
+        try { document = await ReadApplicationLyricsAsync(track, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        if (document is null) return;
+        await PublishOnContextAsync(() =>
+        {
+            if (_disposed || version != Volatile.Read(ref _requestVersion) || !track.SameIdentity(_track) ||
+                !_enabled || IsOff || IsSearchingSources || _selected is not null || Result.Candidate is not null) return;
+            _applicationDocument = document;
+            PublishResult();
+        }).ConfigureAwait(false);
+    }
+
+    async Task<LyricsCandidate?> ReadApplicationLyricsAsync(TrackSnapshot track, CancellationToken token)
+    {
+        try { return await _applicationLyrics!(track, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) { App.Log(ex); return null; }
     }
 
     bool ShouldRefreshPlain(TrackSnapshot track)
@@ -649,6 +696,9 @@ sealed class LyricsService : IDisposable
         if (active && match?.Candidate?.HasValidSync != true && _retainedDocument is { } retained
             && _selected is null && _heldDocument is null && !off)
             match = LyricsMatcher.Manual(LookupTrack(_track!), retained);
+        if (match is not null && !IsSearchingSources && _selected is null && _heldDocument is null &&
+            !HasLyrics(match) && _applicationDocument is { } document)
+            match = new(LyricsStatus.Plain, document, None, null, ["ApplicationLyricsFallback"]);
         LyricsStatus status = !_enabled || off ? LyricsStatus.Disabled
             : _track is null || string.IsNullOrWhiteSpace(_track.Title) ? LyricsStatus.Idle
             : match is null ? LyricsStatus.Searching : match.Status;
@@ -673,6 +723,7 @@ sealed class LyricsService : IDisposable
 
     void ResetPool()
     {
+        _applicationDocument = null;
         _verifiedAutomatic = null;
         _heldDocument = null;
         _providerSearching = false;
@@ -681,6 +732,9 @@ sealed class LyricsService : IDisposable
         _searchElapsed = TimeSpan.Zero;
         _cacheSource = "Network";
     }
+
+    static bool HasLyrics(LyricsMatch match) => match.Status is LyricsStatus.Plain or LyricsStatus.Synced or LyricsStatus.Instrumental
+        || match.Status == LyricsStatus.AwaitingVerification && match.Candidate?.HasValidSync == true;
 
     void CancelLoad()
     {

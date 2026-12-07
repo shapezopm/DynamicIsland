@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "DynamicIsland Music",
+  "version": "1.3.11",
+  "description": "Like the current track from DynamicIsland and pause other supported tabs when playback starts.",
+  "incognito": "split",
+  "permissions": ["storage", "alarms", "scripting"],
+  "action": { "default_popup": "music.html" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:47616;"
+  },
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "host_permissions": [
+    "https://www.youtube.com/*", "https://soundcloud.com/*", "https://www.soundcloud.com/*",
+    "https://music.youtube.com/*", "https://open.spotify.com/*", "https://music.yandex.ru/*",
+    "https://music.yandex.com/*", "https://vk.com/*", "https://vk.ru/*", "https://music.vk.com/*",
+    "https://vkvideo.ru/*", "https://www.vkvideo.ru/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": [
+      "https://www.youtube.com/*", "https://soundcloud.com/*", "https://www.soundcloud.com/*",
+      "https://music.youtube.com/*", "https://open.spotify.com/*", "https://music.yandex.ru/*",
+      "https://music.yandex.com/*", "https://vk.com/*", "https://vk.ru/*", "https://music.vk.com/*",
+      "https://vkvideo.ru/*", "https://www.vkvideo.ru/*"
+    ],
+    "js": ["player.js", "extension.js"],
+    "run_at": "document_start",
+    "all_frames": true
+  }, {
+    "matches": [
+      "https://soundcloud.com/*", "https://www.soundcloud.com/*", "https://music.youtube.com/*",
+      "https://open.spotify.com/*", "https://music.yandex.ru/*", "https://music.yandex.com/*",
+      "https://vk.com/*", "https://vk.ru/*", "https://music.vk.com/*"
+    ],
+    "js": ["likes.js"],
+    "run_at": "document_idle"
+  }]
+}

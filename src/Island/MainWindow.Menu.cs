@@ -16,7 +16,6 @@ public partial class MainWindow
     const int LargestScale = 130, ScaleStep = 5;
     const int LargestGap = 24, GapStep = 2;
 
-    const int OptimalLyricSources = 0, AllLyricSources = 1;
     const int PointerLyricOff = 0, FirstPointerLyricShape = 1;
 
     Border? _openLookTiles;
@@ -33,6 +32,15 @@ public partial class MainWindow
         _ = _updater.CheckAsync(force: true);
     }
 
+    static string ReleaseRepository => Updater.Repository is { } repository && Updater.IsRepository(repository)
+        ? repository : "shapezopm/DynamicIsland";
+
+    void UpdateDownload_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenLink(new Uri($"https://github.com/{ReleaseRepository}/releases/latest"));
+    }
+
     void UpdateBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Settings);
 
     void LookRow_Click(object sender, RoutedEventArgs e)
@@ -43,6 +51,8 @@ public partial class MainWindow
     }
 
     void MenuBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Menu);
+
+    void MenuTitle_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Player);
 
     void Exit_Click(object sender, RoutedEventArgs e) => Exit();
 
@@ -79,17 +89,6 @@ public partial class MainWindow
     void SourcesRow_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Sources);
 
 
-
-    void LyricSourceMode_Click(object sender, RoutedEventArgs e)
-    {
-        LyricSource selected = LyricSourceSegments.PickUnderPointer() == AllLyricSources
-            ? LyricSource.All : LyricSource.Default;
-        if (Settings.LyricSources == selected) return;
-
-        Settings.LyricSources = selected;
-        UpdateSwitches(true);
-        TrackLyrics();
-    }
 
     void LyricEffects_Click(object sender, RoutedEventArgs e)
     {
@@ -147,14 +146,7 @@ public partial class MainWindow
         LyricsState.Text = Settings.Lyrics ? "Вкл" : "Выкл";
         LyricsSwitch.Set(Settings.Lyrics, animate);
         LyricEffectsSwitch.Set(Settings.LyricEffects, animate);
-        RefreshLyricFxPage();
         UnsyncedLyricsSwitch.Set(Settings.UnsyncedLyrics, animate);
-        LyricSourceSegments.Set(Settings.LyricSources switch
-        {
-            LyricSource.Default => OptimalLyricSources,
-            LyricSource.All => AllLyricSources,
-            _ => -1,
-        }, animate);
         PointerLyricSegments.Set(Settings.PointerLyric ? FirstPointerLyricShape + (int)Settings.PointerLyricShape : PointerLyricOff, animate);
         LyricPartingSwitch.Set(Settings.LyricParting, animate);
         RimSwitch.Set(Settings.Rim, animate);
@@ -288,7 +280,9 @@ public partial class MainWindow
 
     void EqualizerTile_Click(object sender, RoutedEventArgs e)
     {
-        Eq.Dots = Settings.Dots = EqualizerStrip.Children.IndexOf((UIElement)sender) == 1;
+        int selection = EqualizerStrip.Children.IndexOf((UIElement)sender);
+        Eq.Dots = Settings.Dots = selection == 1;
+        Eq.Prism = Settings.Prism = selection == 2;
         RefreshLookPage();
     }
 
@@ -314,43 +308,75 @@ public partial class MainWindow
 
     void SeekHoverTile_Click(object sender, RoutedEventArgs e)
     {
-        if (UseTrackShape) return;
-        int index = SeekHoverStrip.Children.IndexOf((UIElement)sender);
-        if (Settings.SeekWave)
+        if (sender is not ToggleButton { Content: SeekPreview preview } tile || !SupportsSeekHover(preview.Kind)) return;
+        if (UseTrackShape)
         {
-            // Для «Волна» доступна только «Лупа», её можно выключить и включить.
-            if (index == 0)
+            TrackShapeHover effect = preview.Kind switch
             {
-                Settings.SeekHoverOn = !Settings.SeekHoverOn;
-                HideSeekNote();
-            }
-            else ShowSeekNote(index == 1 ? SeekLiftNote : SeekRippleNote);
-            RefreshLookPage();
-            return;
+                SeekPreviewKind.Glow => TrackShapeHover.Glow,
+                SeekPreviewKind.Relief => TrackShapeHover.Relief,
+                _ => TrackShapeHover.None,
+            };
+            Settings.SeekTrackHover = tile.IsChecked == true ? Settings.SeekTrackHover | effect : Settings.SeekTrackHover & ~effect;
         }
-        Settings.SeekHover = (SeekHover)index;
+        else if (Settings.SeekWave)
+        {
+            if (preview.Kind == SeekPreviewKind.WaveSwell) Settings.SeekHoverOn = tile.IsChecked == true;
+            else
+            {
+                bool pulse = preview.Kind == SeekPreviewKind.WavePulse;
+                bool active = pulse ? Settings.SeekWavePulse : Settings.SeekWaveRipples;
+                Settings.SeekWavePulse = pulse && !active;
+                Settings.SeekWaveRipples = !pulse && !active;
+            }
+        }
+        else Settings.SeekHover = tile.IsChecked == false ? SeekHover.None : preview.Kind switch
+        {
+            SeekPreviewKind.Lift => SeekHover.Lift,
+            SeekPreviewKind.Ripple => SeekHover.Wave,
+            _ => SeekHover.Magnifier,
+        };
         RefreshLookPage();
     }
 
-    // Подсказка «Недоступно для «Волна»» на плитках «Строка» и «Волна» — 2.5 с, затем плавно гаснет.
-    DelayedAction? _seekNoteTimer;
-    Border? _seekNote;
+    static bool SupportsSeekHover(SeekPreviewKind kind) => UseTrackShape ? kind is SeekPreviewKind.Glow or SeekPreviewKind.Relief
+        : Settings.SeekWave ? kind is SeekPreviewKind.WaveSwell or SeekPreviewKind.WavePulse or SeekPreviewKind.WaveRipples
+        : kind is SeekPreviewKind.Magnifier or SeekPreviewKind.Lift or SeekPreviewKind.Ripple;
 
-    void ShowSeekNote(Border note)
+    void RefreshSeekHoverTiles()
     {
-        if (_seekNote is { } shown && shown != note) shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(160)));
-        _seekNote = note;
-        note.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Ms(200)));
-        _seekNoteTimer ??= new DelayedAction(HideSeekNote);
-        _seekNoteTimer.Start(TimeSpan.FromSeconds(2.5));
-    }
-
-    void HideSeekNote()
-    {
-        _seekNoteTimer?.Cancel();
-        if (_seekNote is not { } note) return;
-        note.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(320)));
-        _seekNote = null;
+        SeekPreviewKind? lineEffect = Settings.SeekHover switch
+        {
+            SeekHover.Lift => SeekPreviewKind.Lift,
+            SeekHover.Wave => SeekPreviewKind.Ripple,
+            SeekHover.Magnifier => SeekPreviewKind.Magnifier,
+            _ => null,
+        };
+        var labels = new List<string>(2);
+        foreach (ToggleButton tile in SeekHoverStrip.Children)
+        {
+            if (tile.Content is not SeekPreview preview) continue;
+            bool supported = SupportsSeekHover(preview.Kind);
+            tile.SetVisible(supported);
+            bool selected = supported && (preview.Kind switch
+            {
+                SeekPreviewKind.WaveSwell => Settings.SeekHoverOn,
+                SeekPreviewKind.WavePulse => Settings.SeekWavePulse,
+                SeekPreviewKind.WaveRipples => Settings.SeekWaveRipples,
+                SeekPreviewKind.Glow => Settings.SeekTrackHover.HasFlag(TrackShapeHover.Glow),
+                SeekPreviewKind.Relief => Settings.SeekTrackHover.HasFlag(TrackShapeHover.Relief),
+                _ => preview.Kind == lineEffect,
+            });
+            tile.IsChecked = selected;
+            if (preview.Kind is SeekPreviewKind.WavePulse or SeekPreviewKind.WaveRipples)
+            {
+                string mode = selected ? "При воспроизведении" : "";
+                preview.SetDisplayMode(mode);
+                System.Windows.Automation.AutomationProperties.SetItemStatus(tile, selected ? mode : "Выключено");
+            }
+            if (selected) labels.Add((string)tile.Tag);
+        }
+        SeekHoverText.Text = labels.Count == 0 ? "Выключено" : string.Join(" + ", labels);
     }
 
     void AccentRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(AccentTiles);
@@ -393,6 +419,8 @@ public partial class MainWindow
         SlideLookTiles(EqualizerTiles, EqualizerChevron);
         SlideLookTiles(BackdropTiles, BackdropChevron);
         SlideLookTiles(LyricChangeTiles, LyricChangeChevron);
+        SlideLookTiles(LyricFxTiles, LyricFxChevron);
+        SyncLyricFxPreviews();
         SlideLookTiles(HoverTiles, HoverChevron);
         SlideLookTiles(SeekStyleTiles, SeekStyleChevron);
         SlideLookTiles(SeekHoverTiles, SeekHoverChevron);
@@ -408,7 +436,7 @@ public partial class MainWindow
         SlideSettingsTiles(tiles, chevron, height, () => tiles == _openLookTiles);
     }
 
-    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen, Action? onOpened = null)
+    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen)
     {
         bool open = isOpen();
         if (!open && tiles.Visibility != Visibility.Visible) return;
@@ -422,7 +450,6 @@ public partial class MainWindow
             tiles.Child.Opacity = open ? 1 : 0;
             ((RotateTransform)chevron.RenderTransform).Angle = open ? 90 : 0;
             tiles.SetVisible(open);
-            if (open) onOpened?.Invoke();
             return;
         }
 
@@ -434,11 +461,6 @@ public partial class MainWindow
             {
                 if (isOpen() || tiles.Height > 0) return;
                 tiles.Visibility = Visibility.Collapsed;
-            };
-        else if (onOpened is not null)
-            slide.Completed += (_, _) =>
-            {
-                if (isOpen()) onOpened();
             };
         tiles.BeginAnimation(HeightProperty, slide);
         tiles.Child.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, Ms(open ? 260 : 160)));
@@ -464,21 +486,28 @@ public partial class MainWindow
 
     void ShrinkLookEdges(double scrolled)
     {
-        double top = Math.Clamp(scrolled / LookEdgeZone, 0, 1), bottom = Math.Clamp((LookOverflow - scrolled) / LookEdgeZone, 0, 1);
         foreach (FrameworkElement row in LookRows.Children)
         {
             double middle = VisualTreeHelper.GetOffset(row).Y + LookRows.Margin.Top + row.ActualHeight / 2 - scrolled;
-            double fromTop = Math.Clamp(middle / LookEdgeZone, 0, 1), fromBottom = Math.Clamp((LookView.Height - middle) / LookEdgeZone, 0, 1);
-            double shrink = Math.Max(top * Smooth(1 - fromTop), bottom * Smooth(1 - fromBottom));
 
             if (row.RenderTransform is not ScaleTransform size)
             {
                 row.RenderTransform = size = new ScaleTransform();
                 row.RenderTransformOrigin = new Point(0.5, 0.5);
             }
-            size.ScaleX = size.ScaleY = 1 - (1 - LookEdgeScale) * shrink;
+            size.ScaleX = size.ScaleY = ScrollEdgeScale(middle, LookView.Height, scrolled, LookOverflow);
         }
     }
+
+    static double ScrollEdgeScale(double middle, double viewport, double offset, double overflow)
+    {
+        double shrink = Math.Max(ScrollEdgeStrength(middle, offset),
+            ScrollEdgeStrength(viewport - middle, overflow - offset));
+        return 1 - (1 - LookEdgeScale) * shrink;
+    }
+
+    static double ScrollEdgeStrength(double distance, double traveled) =>
+        Math.Clamp(traveled / LookEdgeZone, 0, 1) * Smooth(1 - Math.Clamp(distance / LookEdgeZone, 0, 1));
 
     static double Smooth(double t) => t * t * (3 - 2 * t);
 
@@ -533,11 +562,12 @@ public partial class MainWindow
 
     void RefreshLookPage()
     {
+        RefreshLyricFxPage();
         SizeText.Text = Settings.Scale + "%";
         GapText.Text = Settings.Gap + " px";
         SizeSlider.Set(Settings.Scale, LookView.IsVisible);
         GapSlider.Set(Settings.Gap, LookView.IsVisible);
-        var equalizerTile = (RadioButton)EqualizerStrip.Children[Settings.Dots ? 1 : 0];
+        var equalizerTile = (RadioButton)EqualizerStrip.Children[Settings.Prism ? 2 : Settings.Dots ? 1 : 0];
         equalizerTile.IsChecked = true;
         EqualizerText.Text = (string)equalizerTile.Tag;
         SeekPreviewKind seekStyle = Settings.SeekWave ? SeekPreviewKind.Wave : Settings.LineBar ? SeekPreviewKind.Lines : SeekPreviewKind.TrackShape;
@@ -548,23 +578,7 @@ public partial class MainWindow
             SeekStyleText.Text = (string)tile.Tag;
             break;
         }
-        SeekHoverRow.Visibility = UseTrackShape ? Visibility.Collapsed : Visibility.Visible;
-        if (UseTrackShape)
-        {
-            if (_openLookTiles == SeekHoverTiles) ToggleLookTiles(SeekHoverTiles);
-        }
-        else if (Settings.SeekWave)
-        {
-            // Для волны: только «Лупа», может быть выключена (тогда ничего не отмечено).
-            SeekHoverText.Text = Settings.SeekHoverOn ? "Лупа" : "Выключено";
-            foreach (RadioButton tile in SeekHoverStrip.Children) tile.IsChecked = false;
-            if (Settings.SeekHoverOn) ((RadioButton)SeekHoverStrip.Children[0]).IsChecked = true;
-        }
-        else
-        {
-            SeekHoverText.Text = Settings.SeekHover switch { SeekHover.Lift => "Строка", SeekHover.Wave => "Волна", _ => "Лупа" };
-            ((RadioButton)SeekHoverStrip.Children[(int)Settings.SeekHover]).IsChecked = true;
-        }
+        RefreshSeekHoverTiles();
         GlassSwitch.Set(Settings.Glass, LookView.IsVisible);
         ((RadioButton)BackdropStrip.Children[(int)Settings.Backdrop]).IsChecked = true;
         ((RadioButton)LyricChangeStrip.Children[(int)Settings.LyricChange]).IsChecked = true;

@@ -5,6 +5,7 @@ namespace DynamicIsland;
 public partial class MainWindow
 {
     long _shownCompactStopwatchSeconds = -1;
+    long _menuClockActivationCounter, _menuTimerActivated, _menuAlarmActivated, _menuStopwatchActivated;
 
     bool ClockStopwatchActive => _clockStopwatch.IsRunning || _clockStopwatch.Elapsed > TimeSpan.Zero;
 
@@ -14,14 +15,14 @@ public partial class MainWindow
     {
         RefreshClockSettings(animate: false);
         SetClockSettingsPage(ClockSettingsPage.Main, animate: false);
+        ClockSettingsMainPage.ScrollToTop();
         ShowPanel(Panel.ClockSettings);
     }
 
     void ClockSettingsBack_Click(object sender, RoutedEventArgs e)
     {
         if (_clockSettingsPage == ClockSettingsPage.Main) ShowPanel(_countdown.IsActive ? Panel.Timer : Panel.TimerSet);
-        else SetClockSettingsPage(_clockSettingsPage is ClockSettingsPage.DateTime or ClockSettingsPage.Alarm
-            ? ClockSettingsPage.Main : ClockSettingsPage.Alarm);
+        else SetClockSettingsPage(ClockSettingsPage.Main);
     }
 
     void ClockActivityDisplay_Click(object sender, RoutedEventArgs e)
@@ -54,6 +55,29 @@ public partial class MainWindow
         ClockPlacementSegments.Set(Settings.ClockActivityPlacement, animate);
         ClockPausedStopwatchSwitch.Set(Settings.ClockShowPausedStopwatch, animate);
         RefreshClockPreferenceValues(animate);
+        SyncMenuClockActivities();
+    }
+
+    void SyncMenuClockActivities()
+    {
+        bool timer = _countdown.IsActive;
+        bool alarm = _nextClockAlarm is not null;
+        bool stopwatch = ClockStopwatchInIsland;
+        if (timer && _menuTimerActivated == 0) _menuTimerActivated = ++_menuClockActivationCounter;
+        if (alarm && _menuAlarmActivated == 0) _menuAlarmActivated = ++_menuClockActivationCounter;
+        if (stopwatch && _menuStopwatchActivated == 0) _menuStopwatchActivated = ++_menuClockActivationCounter;
+        if (!timer) _menuTimerActivated = 0;
+        if (!alarm) _menuAlarmActivated = 0;
+        if (!stopwatch) _menuStopwatchActivated = 0;
+        long first = Math.Min(_menuTimerActivated == 0 ? long.MaxValue : _menuTimerActivated,
+            Math.Min(_menuAlarmActivated == 0 ? long.MaxValue : _menuAlarmActivated,
+                _menuStopwatchActivated == 0 ? long.MaxValue : _menuStopwatchActivated));
+        MenuTimerSegment.Visibility = first == _menuTimerActivated && timer ? Visibility.Visible : Visibility.Collapsed;
+        MenuTimer.Opacity = _countdown.IsRunning ? 1 : 0.5;
+        MenuAlarmSegment.Visibility = first == _menuAlarmActivated && alarm ? Visibility.Visible : Visibility.Collapsed;
+        MenuStopwatchSegment.Visibility = first == _menuStopwatchActivated && stopwatch ? Visibility.Visible : Visibility.Collapsed;
+        MenuStopwatch.Opacity = _clockStopwatch.IsRunning ? 1 : 0.5;
+        MenuClockDetails.Visibility = timer || alarm || stopwatch ? Visibility.Visible : Visibility.Collapsed;
     }
 
     View CompactClockView() => !Settings.ClockActivitiesInline ? View.Idle
@@ -73,7 +97,8 @@ public partial class MainWindow
     {
         string text = _nextClockAlarm?.Due is { } due ? FormatClockAlarm(TimeOnly.FromDateTime(due.LocalDateTime)) : "";
         bool widthChanged = BubbleAlarmText.Text.Length != text.Length;
-        AlarmCompactText.Text = BubbleAlarmText.Text = text;
+        AlarmCompactText.Text = BubbleAlarmText.Text = MenuAlarm.Text = text;
+        SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline && _shapeLoop is not null) UpdateTargets();
     }
 
@@ -86,7 +111,8 @@ public partial class MainWindow
         string text = elapsed.TotalHours >= 100 ? "99ч+" : elapsed.TotalHours >= 1 ? $"{(long)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
             : $"{elapsed.Minutes:00}:{elapsed.Seconds:00}";
         bool widthChanged = BubbleStopwatchText.Text.Length != text.Length;
-        StopwatchCompactText.Text = BubbleStopwatchText.Text = text;
+        StopwatchCompactText.Text = BubbleStopwatchText.Text = MenuStopwatch.Text = text;
+        SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline && _shapeLoop is not null) UpdateTargets();
     }
 }

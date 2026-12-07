@@ -341,16 +341,24 @@ public partial class MainWindow
 
     readonly List<(ScrollViewer Viewer, Spring Motion)> _smoothLists = [];
 
-    void EnableSmoothListScroll(ScrollViewer viewer, Action? onScroll = null)
+    void EnableSmoothListScroll(ScrollViewer viewer, Action? onScroll = null,
+        Func<double, int, double>? alignOffset = null)
     {
         var spring = new Spring(0, 260, 30);
         _smoothLists.Add((viewer, spring));
         viewer.PreviewMouseWheel += (_, e) =>
         {
-            if (!SystemParameters.ClientAreaAnimation) { viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta); e.Handled = true; return; }
-            if ((Math.Abs(spring.Value - spring.Target) < 0.005 && Math.Abs(spring.Velocity) < 0.05)) spring.Snap(viewer.VerticalOffset);
-            spring.Target = Math.Clamp(spring.Target - e.Delta * 0.65, 0, viewer.ScrollableHeight);
-            StartShapeLoop();
+            bool animate = SystemParameters.ClientAreaAnimation;
+            if (!animate || Math.Abs(spring.Value - spring.Target) < 0.005 && Math.Abs(spring.Velocity) < 0.05)
+                spring.Snap(viewer.VerticalOffset);
+            double target = Math.Clamp(spring.Target - e.Delta * (animate ? 0.65 : 1), 0, viewer.ScrollableHeight);
+            if (alignOffset is not null) target = alignOffset(target, -Math.Sign(e.Delta));
+            if (animate)
+            {
+                spring.Target = target;
+                StartShapeLoop();
+            }
+            else viewer.ScrollToVerticalOffset(target);
             e.Handled = true;
         };
         viewer.ScrollChanged += (_, e) =>

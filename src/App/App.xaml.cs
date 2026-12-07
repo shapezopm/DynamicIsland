@@ -17,6 +17,8 @@ public partial class App : Application
 
     static App()
     {
+        // MainWindow already uses software rendering. Select it before WPF creates its first render target.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         // Keep tooltip text available to automation peers without opening native popup windows.
         ToolTipEventHandler suppressToolTip = (_, e) => e.Handled = true;
         EventManager.RegisterClassHandler(typeof(FrameworkElement), ToolTipService.ToolTipOpeningEvent, suppressToolTip, true);

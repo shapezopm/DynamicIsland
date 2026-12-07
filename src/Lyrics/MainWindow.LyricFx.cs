@@ -3,13 +3,10 @@ using System.Windows.Controls;
 
 namespace DynamicIsland;
 
-// «Эффекты текста» на вкладке «Текст песен»: раскрывающийся список стилей.
+// «Эффекты текста» в «Оформлении»: раскрывающийся список стилей.
 public partial class MainWindow
 {
-    bool _lyricFxOpen;
-    bool _lyricFxOpening;
-
-    void LyricFxRow_Click(object sender, RoutedEventArgs e) => ToggleLyricFx();
+    void LyricFxRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(LyricFxTiles);
 
     void LyricFxTile_Click(object sender, RoutedEventArgs e)
     {
@@ -28,27 +25,9 @@ public partial class MainWindow
         }
     }
 
-    void ToggleLyricFx()
+    void SyncLyricFxPreviews()
     {
-        _lyricFxOpen = !_lyricFxOpen;
-        _lyricFxOpening = _lyricFxOpen;
-        double height = LyricFxStrip.Height + LyricFxStrip.Margin.Top + LyricFxStrip.Margin.Bottom;
-        if (!_lyricFxOpen) SetLyricFxPreviewsRunning(false);
-        SlideSettingsTiles(LyricFxTiles, LyricFxChevron, height, () => _lyricFxOpen, onOpened: () =>
-        {
-            _lyricFxOpening = false;
-            ResumeLyricFxPreviews();
-        });
-    }
-
-    void ResumeLyricFxPreviews()
-    {
-        if (_view == View.LyricsSettings && _lyricFxOpen && !_lyricFxOpening && !_morphing)
-            SetLyricFxPreviewsRunning(true);
-    }
-
-    void SetLyricFxPreviewsRunning(bool running)
-    {
+        bool running = _view == View.Look && _openLookTiles == LyricFxTiles;
         foreach (RadioButton tile in LyricFxStrip.Children)
             ((TextEffectPreview)tile.Content).SetRunning(running);
     }

@@ -9,7 +9,10 @@ internal static class SoundCloudWaveform
     const string WaveHost = "wave.sndcdn.com";
     const string MobileHost = "m.soundcloud.com";
     const int MaxSamples = 12_000;
+    const int CachedProfiles = 32;
     static readonly SemaphoreSlim BrowserLookup = new(1, 1);
+    static readonly object CacheLock = new();
+    static readonly Dictionary<Uri, (string Title, string Artist, Profile Profile, long Used)> Profiles = [];
     static readonly HttpClient Http = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -38,7 +41,25 @@ internal static class SoundCloudWaveform
             }
         }
         finally { BrowserLookup.Release(); }
-        return address is null ? null : await FetchAsync(address, track, Http, token).ConfigureAwait(false);
+        if (address is null) return null;
+        lock (CacheLock)
+        {
+            if (Profiles.TryGetValue(address, out var item) && SameText(item.Title, track.Title)
+                && SameText(item.Artist, track.Artist) && MatchesDuration(track.Duration, item.Profile.Duration))
+            {
+                Profiles[address] = (item.Title, item.Artist, item.Profile, Environment.TickCount64);
+                return item.Profile;
+            }
+        }
+        Profile? profile = await FetchAsync(address, track, Http, token).ConfigureAwait(false);
+        if (profile is null) return null;
+        lock (CacheLock)
+        {
+            if (Profiles.Count >= CachedProfiles && !Profiles.ContainsKey(address))
+                Profiles.Remove(Profiles.MinBy(entry => entry.Value.Used).Key);
+            Profiles[address] = (track.Title, track.Artist, profile, Environment.TickCount64);
+        }
+        return profile;
     }
 
     internal static async Task<Profile?> FetchAsync(Uri address, TrackSnapshot track, HttpClient http, CancellationToken token)
@@ -51,6 +72,25 @@ internal static class SoundCloudWaveform
         string json = await http.GetStringAsync(data.Wave, token).ConfigureAwait(false);
         float[]? samples = ReadLevels(json);
         return samples is null ? null : new(samples, data.Duration);
+    }
+
+    internal static async Task<bool> VerifyPlayingTrackAsync(TrackSnapshot track, Uri address, CancellationToken token)
+    {
+        if (!track.Duration.CanMatch) return false;
+        lock (CacheLock)
+            if (Profiles.TryGetValue(address, out var item) && SameText(item.Title, track.Title)
+                && SameText(item.Artist, track.Artist) && MatchesDuration(track.Duration, item.Profile.Duration))
+                return true;
+        var mobile = new UriBuilder(address) { Host = MobileHost }.Uri;
+        try
+        {
+            string html = await Http.GetStringAsync(mobile, token).ConfigureAwait(false);
+            return ReadTrack(html, address, track) is not null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     internal static bool IsSite(Uri address) =>
@@ -67,6 +107,15 @@ internal static class SoundCloudWaveform
             || title is "tracks" or "sets" or "likes" or "reposts" or "albums") return false;
         track = new Uri($"https://soundcloud.com/{artist}/{title}");
         return true;
+    }
+
+    internal static bool TryPlayerTrackAddress(string? url, out Uri? track)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var address) && IsSite(address)
+            && address.Query.StartsWith("?in_system_playlist=", StringComparison.Ordinal)
+            && !address.Query.Contains('&'))
+            url = address.GetLeftPart(UriPartial.Path);
+        return TryTrackAddress(url, out track);
     }
 
     static bool IsSlug(string value) => value.Length is > 0 and <= 200

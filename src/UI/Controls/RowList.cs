@@ -43,10 +43,22 @@ public sealed class RowList : StackPanel
     readonly Spring _glassBack = new(0, 420, 38);
     readonly FrameLoop _loop;
     bool _lit, _pressed;
+    UIElement? _highlightRow;
 
     bool IsHorizontal => Orientation == Orientation.Horizontal;
 
+    internal int TileColumns { get; set; }
+    readonly Spring _tileTop = new(0, 380, 32);
+    double _tileHeight;
+
     public double? CellHighlightInset { get; set; }
+    internal bool MatchHighlightToRowWidth { get; set; }
+
+    internal void RefreshHighlightBounds()
+    {
+        if (IsMouseOver) FollowPointer();
+        ApplyHighlight();
+    }
 
     public RowList()
     {
@@ -75,7 +87,8 @@ public sealed class RowList : StackPanel
         int count = InternalChildren.Count;
         if (!IsHorizontal || count == 0) return base.MeasureOverride(available);
 
-        Size cell = new(available.Width / count, available.Height);
+        int columns = TileColumns > 0 ? TileColumns : count;
+        Size cell = new(available.Width / columns, available.Height);
         double width = 0, height = 0;
         foreach (UIElement child in InternalChildren)
         {
@@ -83,7 +96,7 @@ public sealed class RowList : StackPanel
             width = Math.Max(width, child.DesiredSize.Width);
             height = Math.Max(height, child.DesiredSize.Height);
         }
-        return new Size(width * count, height);
+        return new Size(width * columns, height * ((count + columns - 1) / columns));
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -91,9 +104,11 @@ public sealed class RowList : StackPanel
         int count = InternalChildren.Count;
         if (!IsHorizontal || count == 0) return base.ArrangeOverride(finalSize);
 
-        double width = finalSize.Width / count;
+        int columns = TileColumns > 0 ? TileColumns : count;
+        double width = finalSize.Width / columns;
+        double height = finalSize.Height / ((count + columns - 1) / columns);
         for (int i = 0; i < count; i++)
-            InternalChildren[i].Arrange(new Rect(i * width, 0, width, finalSize.Height));
+            InternalChildren[i].Arrange(new Rect(i % columns * width, i / columns * height, width, height));
         return finalSize;
     }
 
@@ -120,6 +135,7 @@ public sealed class RowList : StackPanel
         if (IsHorizontal && !SystemParameters.ClientAreaAnimation)
         {
             _loop.Stop();
+            _tileTop.Snap(_tileTop.Target);
             _leading.Snap(_leading.Target);
             _trailing.Snap(_trailing.Target);
             _shown.Snap(_shown.Target);
@@ -133,7 +149,14 @@ public sealed class RowList : StackPanel
 
     void MoveTo(UIElement row)
     {
+        if (MatchHighlightToRowWidth) _highlightRow = row;
         Vector offset = VisualTreeHelper.GetOffset(row);
+        if (TileColumns > 0)
+        {
+            _tileTop.Target = offset.Y;
+            if (_shown.Value < HiddenBelow) _tileTop.Snap(offset.Y);
+            _tileHeight = row.RenderSize.Height;
+        }
         double leading = IsHorizontal ? offset.X : offset.Y;
         double trailing = leading + (IsHorizontal ? row.RenderSize.Width : row.RenderSize.Height);
         _glassBack.Target = Settings.Glass && (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
@@ -160,6 +183,7 @@ public sealed class RowList : StackPanel
     {
         _loop.Stop();
         _lit = _pressed = false;
+        _highlightRow = null;
         _shown.Snap(0);
         _squish.Snap(0);
         _glassBack.Snap(0);
@@ -170,6 +194,7 @@ public sealed class RowList : StackPanel
     {
         bool moving = _leading.Advance(dt);
         moving |= _trailing.Advance(dt);
+        if (TileColumns > 0) moving |= _tileTop.Advance(dt);
         moving |= _shown.Advance(dt);
         moving |= _squish.Advance(dt);
         moving |= _glassBack.Advance(dt);
@@ -186,9 +211,20 @@ public sealed class RowList : StackPanel
         double y = fullCell ? 0 : horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + GlassBackInsetY * glass;
         double extent = Math.Max(_trailing.Value - _leading.Value - (horizontal ? x : y) * 2, 0);
         _shape.RadiusX = _shape.RadiusY = fullCell ? 11 : horizontal ? 9 : Radius;
-        _shape.Rect = horizontal
-            ? new Rect(_leading.Value + x, y, extent, Math.Max(ActualHeight - y * 2, 0))
-            : new Rect(x, _leading.Value + y, Math.Max(ActualWidth - x * 2, 0), extent);
+        if (horizontal)
+            _shape.Rect = new Rect(_leading.Value + x, y + (TileColumns > 0 ? _tileTop.Value : 0), extent,
+                Math.Max((TileColumns > 0 ? _tileHeight : ActualHeight) - y * 2, 0));
+        else
+        {
+            double left = 0, width = ActualWidth;
+            if (_highlightRow is { } row && VisualTreeHelper.GetParent(row) == this)
+            {
+                Rect bounds = row.TransformToAncestor(this).TransformBounds(new Rect(row.RenderSize));
+                left = bounds.Left;
+                width = bounds.Width;
+            }
+            _shape.Rect = new Rect(left + x, _leading.Value + y, Math.Max(width - x * 2, 0), extent);
+        }
         double shown = Math.Clamp(_shown.Value, 0, 1), pressed = Math.Clamp(_squish.Value, 0, 1);
         if (horizontal) shown *= 0.8;
         _fill.Opacity = shown * (1 - glass) * (HoverOpacity + (PressOpacity - HoverOpacity) * pressed);

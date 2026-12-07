@@ -16,11 +16,12 @@ sealed class MediaService
 {
     const string Untitled = "Без названия";
     const string BarSeparator = " – ";
-    const int MinPercentToMeasure = 10;
+    const int FirstProgressEstimatePercent = 3, RefineProgressEstimatePercent = 10;
     const int PollPlayingMs = 250, PollPausedMs = 1000;
     const int UnsetYear = 2000;
     const int BarMissesToForget = 3;
     const int TimelineRecheckMs = 400;
+    const int SessionReplacementGraceMs = 1500;
     // Трек, для которого уже выполнена перепроверка таймлайна (одна на трек, без повторов).
     long _timelineRecheckTrack = -1;
 
@@ -30,8 +31,9 @@ sealed class MediaService
     Manager? _manager;
     Session? _session;
     Session? _pinned;
-    Session? _latestPlaying;
-    readonly Dictionary<Session, bool> _observed = [];
+    Session? _newlyPlaying;
+    long? _sessionMissingSince;
+    readonly Dictionary<Session, bool?> _observed = [];
     DateTime _metadataPollAt;
     bool _metadataPolling;
     bool _observedStarted;
@@ -48,6 +50,7 @@ sealed class MediaService
     static readonly int[] CoverRetryDelays = [100, 200, 400, 650];
     string _coverKey = "", _coverFallbackKey = "", _coverFailure = "";
     byte[]? _thumbnailHash;
+    (long Session, string Key, Task<FilmPagePoster.Result> Lookup)? _filmPoster;
     int _coverAttempts;
     TimeSpan _duration;
     TrackDuration _sourceDuration;
@@ -259,10 +262,18 @@ sealed class MediaService
     // WinRT wrappers implement equality by native identity, not managed wrapper reference.
     static bool SameSession(Session? a, Session? b) => Equals(a, b);
 
-    static bool IsPlayingSession(Session session)
+    static bool? ReadSessionPlaying(Session session)
     {
-        try { return session.GetPlaybackInfo().PlaybackStatus == Status.Playing; }
-        catch { return false; }
+        try
+        {
+            return session.GetPlaybackInfo().PlaybackStatus switch
+            {
+                Status.Playing => true,
+                Status.Changing => null,
+                _ => false,
+            };
+        }
+        catch { return null; }
     }
 
     static DateTimeOffset? SessionActivity(Session session)
@@ -293,6 +304,7 @@ sealed class MediaService
         }
 
         _session = next;
+        _sessionMissingSince = null;
         if (keepTrack)
         {
             // A renewed SMTC session invalidates its pending reads without replacing the visible track.
@@ -322,6 +334,7 @@ sealed class MediaService
         _coverKey = _coverFallbackKey = _coverFailure = "";
         _coverAttempts = 0;
         _thumbnailHash = null;
+        _filmPoster = null;
         _noTimeline = _barSearched = false;
         ResetTrackTiming();
         _clock.SetPlayback(false, 1);
@@ -364,27 +377,40 @@ sealed class MediaService
         try
         {
             var sessions = _manager!.GetSessions();
+            Session? newlyPlaying = _newlyPlaying;
+            _newlyPlaying = null;
+            Session? previous = sessions.FirstOrDefault(session => SameSession(session, _session))
+                ?? sessions.FirstOrDefault(session => SameApp(session, _session));
+            long now = Environment.TickCount64;
+            // Some players replace their SMTC session at the track boundary.
+            if (previous is null && _session is not null && HasTrack)
+                _sessionMissingSince ??= now;
+            else
+                _sessionMissingSince = null;
+            bool retainMissing = _sessionMissingSince is long missingSince
+                && now - missingSince < SessionReplacementGraceMs;
+
             if (_pinned != null)
             {
-                if (sessions.FirstOrDefault(session => SameApp(session, _pinned)) is { } pinned)
+                Session? pinned = sessions.FirstOrDefault(session => SameSession(session, _pinned))
+                    ?? sessions.FirstOrDefault(session => SameApp(session, _pinned));
+                if (pinned is not null)
                 {
                     LogPick(sessions, pinned);
                     return pinned;
                 }
-                _pinned = null;
+                if (!retainMissing) _pinned = null;
             }
 
             Session? current = _manager.GetCurrentSession();
-            Session? previous = sessions.FirstOrDefault(session => SameSession(session, _session))
-                ?? sessions.FirstOrDefault(session => SameApp(session, _session));
-            Session? picked = MediaSessionSelection.Pick(sessions, current, null, previous,
-                _latestPlaying, IsPlayingSession, SessionActivity);
+            Session? picked = MediaSessionSelection.Pick(sessions, current, null, previous ?? _session,
+                newlyPlaying, session => ReadSessionPlaying(session) == true, SessionActivity, retainMissing);
             LogPick(sessions, picked);
             return picked;
         }
         catch
         {
-            return null;
+            return _session;
         }
     }
 
@@ -425,25 +451,52 @@ sealed class MediaService
             }
             foreach (Session session in sessions)
             {
-                bool playing = IsPlayingSession(session);
-                if (!_observed.TryGetValue(session, out bool wasPlaying))
+                bool? playing = ReadSessionPlaying(session);
+                bool known = _observed.TryGetValue(session, out bool? wasPlaying);
+                if (!known) session.PlaybackInfoChanged += OnObservedPlayback;
+                if (playing == true && (known ? wasPlaying == false : !initial))
                 {
-                    session.PlaybackInfoChanged += OnObservedPlayback;
-                    if (!initial && playing)
+                    string id = session.SourceAppUserModelId;
+                    bool fromDesktopMusic = SourceApp.DesktopMusicService(id) is not null;
+                    bool fromBrowser = SourceApp.IsBrowserSource(id) || IsBrowserName(SourceApp.Name(id));
+                    if (fromDesktopMusic || fromBrowser)
                     {
-                        _latestPlaying = session;
-                        if (!SameSession(session, _pinned)) _pinned = null;
+                        foreach (Session other in sessions)
+                        {
+                            if (SameSession(other, session) || ReadSessionPlaying(other) != true) continue;
+                            string otherId = other.SourceAppUserModelId;
+                            if (SourceApp.DesktopMusicService(otherId) is not null ||
+                                fromDesktopMusic && (SourceApp.IsBrowserSource(otherId) || IsBrowserName(SourceApp.Name(otherId))))
+                                _ = PausePreviousSessionAsync(other);
+                        }
                     }
-                }
-                else if (!wasPlaying && playing)
-                {
-                    _latestPlaying = session;
+                    if (id.StartsWith("Telegram.TelegramDesktop.", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(Path.GetFileName(id), "Telegram.exe", StringComparison.OrdinalIgnoreCase)
+                        || SourceApp.Name(id) is "Telegram Desktop" or "Telegram")
+                    {
+                        foreach (Session other in sessions)
+                            if (!SameSession(other, session) && ReadSessionPlaying(other) == true &&
+                                (SourceApp.IsBrowserExecutable(other.SourceAppUserModelId) || IsBrowserName(SourceApp.Name(other.SourceAppUserModelId))))
+                                _ = PausePreviousSessionAsync(other);
+                    }
+                    _newlyPlaying = session;
                     if (!SameSession(session, _pinned)) _pinned = null;
                 }
-                _observed[session] = playing;
+                // A newly published session can report Changing before its first Playing event.
+                _observed[session] = playing ?? (known || initial ? wasPlaying : false);
             }
         }
         catch { /* A browser can close a session during enumeration. Retry on the next poll. */ }
+    }
+
+    static async Task PausePreviousSessionAsync(Session previous)
+    {
+        try
+        {
+            if (previous.GetPlaybackInfo().Controls.IsPauseEnabled && !await previous.TryPauseAsync())
+                App.Log("The previous player declined pause.");
+        }
+        catch (Exception ex) { App.Log(ex); }
     }
 
     void OnObservedPlayback(Session session, PlaybackInfoChangedEventArgs e) => _ui.InvokeAsync(() =>
@@ -455,17 +508,13 @@ sealed class MediaService
     void OnPlayback(Session session, PlaybackInfoChangedEventArgs e) => _ui.InvokeAsync(() =>
     {
         if (!SameSession(session, _session)) return;
-        ReadPlayback();
-        ReadTimeline();
-        Changed?.Invoke();
+        if (ReadPlayback() | ReadTimeline()) Changed?.Invoke();
     });
 
     void OnTimeline(Session session, TimelinePropertiesChangedEventArgs e) => _ui.InvokeAsync(() =>
     {
         if (!SameSession(session, _session)) return;
-        ReadPlayback();
-        ReadTimeline();
-        Changed?.Invoke();
+        if (ReadPlayback() | ReadTimeline()) Changed?.Invoke();
     });
 
     async Task RefreshAsync(bool refreshCover = true)
@@ -476,14 +525,14 @@ sealed class MediaService
     }
 
     // Диагностика: метаданные сессии; пишется только при изменении.
-    string _metaDiag = "";
+    (string Title, string Artist, string Album, Status Status, bool NoTimeline)? _metaDiag;
 
     void LogMeta(string title, string artist, string album)
     {
-        string text = $"title='{title}' artist='{artist}' album='{album}' status={_status} timeline={_noTimeline}";
-        if (text == _metaDiag) return;
-        _metaDiag = text;
-        App.Log("media meta: " + text);
+        var state = (title, artist, album, _status, _noTimeline);
+        if (state == _metaDiag) return;
+        _metaDiag = state;
+        App.Log($"media meta: title='{title}' artist='{artist}' album='{album}' status={_status} timeline={_noTimeline}");
     }
 
     async Task RefreshCoreAsync(bool refreshCover)
@@ -511,7 +560,7 @@ sealed class MediaService
             string artist = properties.Artist ?? "", album = properties.AlbumTitle ?? "";
             LogMeta(title, artist, album);
             await ApplyTrackPropertiesAsync(title, artist, album, version, refreshCover,
-                properties.Thumbnail is { } thumbnail ? key => LoadCoverAsync(thumbnail, key) : null);
+                key => LoadSessionCoverAsync(properties.Thumbnail, title, artist, key));
         }
         catch (Exception ex)
         {
@@ -556,7 +605,8 @@ sealed class MediaService
         }
         if (newTrack && !publishedWhileLoading && Art is null)
             StartCoverRetry(title, artist, album, key);
-        if (Art is null && _coverAttempts >= CoverFallbackAfter && Settings.Lyrics && title.Length > 0)
+        if (Art is null && _coverAttempts >= CoverFallbackAfter && Settings.Lyrics && title.Length > 0
+            && !HasMatchedFilmPage(key))
             _ = LoadFallbackCoverAsync(title, artist, key, _sessionGeneration, _trackGeneration);
         PublishTrackProperties();
     }
@@ -571,6 +621,7 @@ sealed class MediaService
         long sessionGeneration, long trackGeneration)
     {
         CancellationToken token = _watchCts.Token;
+        bool trySpotifyCover = SourceApp.DesktopMusicService(session.SourceAppUserModelId) == "Spotify";
         try
         {
             foreach (int delay in CoverRetryDelays)
@@ -582,11 +633,25 @@ sealed class MediaService
                 {
                     var properties = await session.TryGetMediaPropertiesAsync().AsTask(token).WaitAsync(CoverRetryTimeout, token);
                     if (!StillMissing()) return;
-                    if ((properties.Title ?? "", properties.Artist ?? "", properties.AlbumTitle ?? "") != track
-                        || properties.Thumbnail is not { } thumbnail) continue;
+                    if ((properties.Title ?? "", properties.Artist ?? "", properties.AlbumTitle ?? "") != track) continue;
 
-                    var cover = await LoadCoverAsync(thumbnail, key).WaitAsync(CoverRetryTimeout, token);
+                    var cover = await LoadSessionCoverAsync(properties.Thumbnail, track.Title, track.Artist, key)
+                        .WaitAsync(CoverRetryTimeout, token);
                     if (!StillMissing()) return;
+                    if (cover.Art is null && trySpotifyCover)
+                    {
+                        trySpotifyCover = false;
+                        var snapshot = Snapshot;
+                        var artwork = await Task.Run(() =>
+                        {
+                            var image = SourceApp.ReadSpotifyCover(snapshot, token);
+                            return image is null ? (null, CoverPalette.Plain, null) :
+                                ((ImageSource?)image, CoverPalette.Extract(image), (byte[]?)null);
+                        }, token).WaitAsync(CoverRetryTimeout, token);
+                        if (!StillMissing()) return;
+                        cover = artwork;
+                        if (cover.Art is not null) App.Log("Cover recovered from the Spotify player footer.");
+                    }
                     if (cover.Art is null) continue;
 
                     (Art, Palette, _thumbnailHash) = cover;
@@ -609,6 +674,24 @@ sealed class MediaService
         ReadTimeline();
         Changed?.Invoke();
     }
+
+    async Task<(ImageSource? Art, Color[] Palette, byte[]? Hash)> LoadSessionCoverAsync(
+        IRandomAccessStreamReference? thumbnail, string title, string artist, string key)
+    {
+        string source = Source;
+        if (FilmPagePoster.MayBeFilm(title, artist) && (SourceApp.IsBrowserSource(source) || IsBrowserName(SourceApp.Name(source))))
+        {
+            long session = _sessionGeneration;
+            if (_filmPoster is not { } poster || poster.Session != session || poster.Key != key)
+                _filmPoster = poster = (session, key, FilmPagePoster.FindAsync(source, title, _watchCts.Token));
+            FilmPagePoster.Result result = await poster.Lookup;
+            if (result.Matched) return (result.Art, result.Palette ?? CoverPalette.Plain, null);
+        }
+        return thumbnail is null ? (null, CoverPalette.Plain, null) : await LoadCoverAsync(thumbnail, key);
+    }
+
+    bool HasMatchedFilmPage(string key) => _filmPoster is { } poster && poster.Session == _sessionGeneration
+        && poster.Key == key && poster.Lookup.IsCompletedSuccessfully && poster.Lookup.Result.Matched;
 
     async Task<(ImageSource? Art, Color[] Palette, byte[]? Hash)> LoadCoverAsync(IRandomAccessStreamReference thumbnail, string key)
     {
@@ -706,14 +789,14 @@ sealed class MediaService
     }
 
     // Диагностика: сырой SMTC-таймлайн; пишется только при изменении.
-    string _timelineDiag = "";
+    (TimeSpan Start, TimeSpan End, TimeSpan Position, DateTimeOffset UpdatedAt, bool Playing, bool NoTimeline)? _timelineDiag;
 
     void LogTimeline(TimeSpan start, TimeSpan end, TimeSpan position, DateTimeOffset updatedAt)
     {
-        string text = $"start={start:g} end={end:g} pos={position:g} updated={updatedAt:HH:mm:ss.fff} playing={IsPlaying} noTimeline={_noTimeline}";
-        if (text == _timelineDiag) return;
-        _timelineDiag = text;
-        App.Log($"media timeline: {text} clockPos={RunningPosition:g}");
+        var state = (start, end, position, updatedAt, IsPlaying, _noTimeline);
+        if (state == _timelineDiag) return;
+        _timelineDiag = state;
+        App.Log($"media timeline: start={start:g} end={end:g} pos={position:g} updated={updatedAt:HH:mm:ss.fff} playing={IsPlaying} noTimeline={_noTimeline} clockPos={RunningPosition:g}");
     }
 
     bool ReadTimeline()
@@ -745,12 +828,10 @@ sealed class MediaService
     async Task RecheckTimelineAsync(long session, long track)
     {
         await Task.Delay(TimelineRecheckMs);
-        _ui.InvokeAsync(() =>
+        await _ui.InvokeAsync(() =>
         {
             if (session != _sessionGeneration || track != _trackGeneration || _session == null) return;
-            ReadPlayback();
-            ReadTimeline();
-            Changed?.Invoke();
+            if (ReadPlayback() | ReadTimeline()) Changed?.Invoke();
         });
     }
 
@@ -831,8 +912,9 @@ sealed class MediaService
                 long generation = _sessionGeneration;
                 long trackGeneration = _trackGeneration;
                 int seekVersion = _seekVersion;
-                if (session == null || !_noTimeline || !IsLive) continue;
+                if (session == null || !IsLive) continue;
                 string app = Source;
+                if (!_noTimeline) continue;
                 if (!PlayerBar.Supports(app)) continue;
                 PlayerBar.Reading? reading = await Task.Run(() => _bar.Read(app));
                 if (SameSession(session, _session) && _noTimeline && IsLive)
@@ -896,10 +978,11 @@ sealed class MediaService
 
         bool stepped = IsPlaying && percent == _barPercent + 1;
         _barPercent = percent;
-        if (!stepped || percent < MinPercentToMeasure) return;
+        if (!stepped || percent < FirstProgressEstimatePercent || percent >= 100 || _barSeekUnanchored) return;
+        if (percent < RefineProgressEstimatePercent && (_measuredLength > TimeSpan.Zero || _assumedLength > TimeSpan.Zero)) return;
 
         double length = RunningPosition.TotalSeconds * 100 / (percent - 0.5);
-        if (_measuredLength == TimeSpan.Zero || Math.Abs(length - _measuredLength.TotalSeconds) > 50.0 / percent)
+        if (length >= 1 && (_measuredLength == TimeSpan.Zero || Math.Abs(length - _measuredLength.TotalSeconds) > 50.0 / percent))
             _measuredLength = TimeSpan.FromSeconds(Math.Round(length));
     }
 

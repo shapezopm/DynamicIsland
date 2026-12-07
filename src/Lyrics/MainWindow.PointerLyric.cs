@@ -5,7 +5,9 @@ namespace DynamicIsland;
 
 public partial class MainWindow
 {
+    static readonly TimeSpan PointerLyricIdleTime = TimeSpan.FromSeconds(8);
     PointerLyric? _pointerLyric;
+    TimeSpan _lastPointerLyric;
     bool _pointerLyricBroken;
 
     void PointerLyric_Click(object sender, RoutedEventArgs e)
@@ -20,8 +22,18 @@ public partial class MainWindow
 
     void UpdatePointerLyric()
     {
+        if (_pointerLyricBroken) return;
         (string text, double sung, double seconds) = PointerLyricLine();
-        if ((text.Length == 0 && _pointerLyric == null) || _pointerLyricBroken) return;
+        if (text.Length != 0) _lastPointerLyric = _clock.Elapsed;
+        else
+        {
+            if (_pointerLyric == null) return;
+            if (_pointerLyric.IsIdle && (!Settings.PointerLyric || _clock.Elapsed - _lastPointerLyric >= PointerLyricIdleTime))
+            {
+                ClosePointerLyric();
+                return;
+            }
+        }
 
         if (_pointerLyric == null)
         {
@@ -45,8 +57,15 @@ public partial class MainWindow
         {
             App.Log(ex);
             _pointerLyricBroken = true;
-            _pointerLyric.ShowLine("", 0, 0);
+            ClosePointerLyric();
         }
+    }
+
+    void ClosePointerLyric()
+    {
+        PointerLyric? lyric = _pointerLyric;
+        _pointerLyric = null;
+        lyric?.Dispose();
     }
 
     void StayOnTop()
