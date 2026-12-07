@@ -1,7 +1,7 @@
 # Graph Report - DynamicIsland-1.30.0  (2026-12-08)
 
 ## Corpus Check
-- 219 files · ~174,768 words
+- 219 files · ~174,786 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 14 file(s) not represented in the graph (top: .otf 4, .ttf 4, (none) 3)
 
@@ -242,8 +242,8 @@
 4. `MainWindow` - 121 edges
 5. `MediaService` - 103 edges
 6. `MainWindow` - 103 edges
-7. `TextBlock` - 90 edges
-8. `Native` - 90 edges
+7. `Native` - 90 edges
+8. `TextBlock` - 90 edges
 9. `Grid` - 83 edges
 10. `LyricsService` - 81 edges
 
@@ -252,10 +252,10 @@
   src/Discord/Vencord/dynamicIslandBridge.desktop/README.md → src/Discord/Vencord/dynamicIslandBridge.desktop/bridge.js
 - `MainWindow` --inherits--> `Window`  [EXTRACTED]
   src/Island/MainWindow.Shape.cs → MainWindow.xaml
-- `Glass` --references--> `Window`  [EXTRACTED]
-  src/UI/Effects/Glass.cs → MainWindow.xaml
 - `AreaPicker` --inherits--> `Window`  [EXTRACTED]
   src/Windows/AreaPicker.cs → MainWindow.xaml
+- `Glass` --references--> `Window`  [EXTRACTED]
+  src/UI/Effects/Glass.cs → MainWindow.xaml
 - `App` --inherits--> `Application`  [EXTRACTED]
   src/App/App.xaml.cs → App.xaml
 
@@ -917,7 +917,7 @@ Cohesion: 0.50
 Nodes (4): ClockAlarmPage, Editor, Repeat, Tone
 
 ## Knowledge Gaps
-- **705 isolated node(s):** `MainWindow`, `Content`, `Track`, `ContentPresenter`, `Tag` (+700 more)
+- **705 isolated node(s):** `SystemSlot`, `Socket`, `Connected`, `Id`, `Requests` (+700 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1178 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **135 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -925,16 +925,16 @@ Nodes (4): ClockAlarmPage, Editor, Repeat, Tone
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `MainWindow` connect `MainWindow` to `Window`, `MainWindow`, `ClipboardShelfCapture`, `MediaService`, `ObsService`, `IntPtr`, `FrameworkElement`, `Action`, `MainWindow`, `View`, `DynamicIsland`, `MainWindow`, `MainWindow.UpdateTargets`, `MainWindow.RefreshTrackHeart`, `MainWindow.SelectPanel`, `TranslateTransform`, `Goo`, `LineBar`, `Panel`, `DrawingContext`, `MainWindow.StartShapeLoop`, `Segments`, `TimeSpan`, `Dictionary`, `DateTime`, `system_windows`, `MainWindow.UpdateMiniIsland`, `AreaPicker`, `RoutedEventArgs`?**
-  _High betweenness centrality (0.220) - this node is a cross-community bridge._
-- **What connects `MainWindow`, `Content`, `Track` to the rest of the system?**
+  _High betweenness centrality (0.205) - this node is a cross-community bridge._
+- **What connects `SystemSlot`, `Socket`, `Connected` to the rest of the system?**
   _705 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `BrowserLikes` be split into smaller, more focused modules?**
   _Cohesion score 0.08392603129445235 - nodes in this community are weakly interconnected._
 - **Why does `Window` connect `Window` to `Art`, `Body`, `Eq`, `HeadsetGadget`, `Image`, `PART_Track`, `PlayerLyricWait`, `PlayerMatrix`, `PlayerStars`, `SeekTrackShape`, `SeekWave`, `ShelfZone`, `Grid`, `Action`, `Border`, `Digits`, `Path`, `MenuClockDetails`, `ClockWheel`, `Icon`, `Button`, `TranslateTransform`, `Glass`, `Digits`, `SeekGlowPreview`, `StackPanel`, `VoiceDeafenIcon`, `MessageAvatar`, `Toggle`, `UniformGrid`, `GradientStop`, `Canvas`, `Ellipse`, `Label`, `ToggleButton`, `Ring`, `TextBox`, `Glow`, `RotateTransform`, `ScrollViewer`, `MainWindow`, `WaveBar`, `Segments`, `AreaPicker`, `ScaleTransform`, `GapSlider`, `LookRows`, `LyricA`, `NextIcon`, `SeekLines`?**
-  _High betweenness centrality (0.200) - this node is a cross-community bridge._
+  _High betweenness centrality (0.150) - this node is a cross-community bridge._
 - **Should `Spring` be split into smaller, more focused modules?**
   _Cohesion score 0.10461538461538461 - nodes in this community are weakly interconnected._
 - **Why does `DynamicIsland` connect `DynamicIsland` to `Spring`, `TrackIdentityParser.Parse`, `system_diagnostics`, `Settings`, `WeatherPlace`, `Gadget.cs`, `DynamicIsland`, `DynamicIsland`, `App.xaml.cs`, `LyricsArtistAliases`, `Result`, `ReleaseNotes.cs`, `system_windows_threading`, `LyricsPresentation`, `CoreAudio.cs`, `TrackSnapshot`, `SpectrumAnalyzer`, `StarField`, `LyricsDiagnosticEntry`, `Guid`, `MainWindow`, `Session`, `LyricFxPlan.Sample`, `LyricsMatcher`, `LyricsStatus`, `TimeSpan`, `system_windows`, `LyricsSecondaryQueries.For`?**
-  _High betweenness centrality (0.111) - this node is a cross-community bridge._
+  _High betweenness centrality (0.113) - this node is a cross-community bridge._
 - **Should `Window` be split into smaller, more focused modules?**
   _Cohesion score 0.039912280701754385 - nodes in this community are weakly interconnected._

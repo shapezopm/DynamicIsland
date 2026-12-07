@@ -15,7 +15,7 @@ Copy-Item -LiteralPath $bridge -Destination $betterDiscord -Force
 & (Join-Path $PSScriptRoot 'vencord-setup/Build-DynamicIslandVencord.ps1') -OutputDirectory $vencord
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = Join-Path $output 'Plugins.zip'
+$archive = Join-Path $output 'DynamicIsland_DiscordPlugins.zip'
 $pending = "$archive.$([guid]::NewGuid().ToString('N')).tmp"
 try {
     [IO.Compression.ZipFile]::CreateFromDirectory($plugins, $pending,

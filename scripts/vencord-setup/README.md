@@ -1,6 +1,6 @@
 # DynamicIsland для Vencord на Windows
 
-1. В [релизах DynamicIsland](https://github.com/shapezopm/DynamicIsland/releases) открой свою версию и скачай `Plugins.zip` из Assets. Распакуй внешний архив и открой `Plugins/Vencord`. Для локальной сборки эта папка уже есть в `publish/Assets/Plugins/Vencord`.
+1. В [релизах DynamicIsland](https://github.com/shapezopm/DynamicIsland/releases) открой свою версию и скачай `DiscordPlugins.zip` из Assets. Распакуй внешний архив и открой `Plugins/Vencord`. Для локальной сборки эта папка уже есть в `publish/Assets/Plugins/Vencord`.
 2. Оставь `Install-DynamicIslandVencord.cmd` и `DynamicIslandVencord-Build.zip` рядом. Установщик сам распакует внутренний архив.
 3. Полностью закрой Discord через значок в трее. Дважды щёлкни по `Install-DynamicIslandVencord.cmd`.
 4. В официальном окне Vencord Installer выбери свой Discord. Для обычного клиента это Discord Stable. Если Vencord уже установлен, нажми **Reinstall / Repair**. При первой установке нажми **Install**.
