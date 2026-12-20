@@ -81,7 +81,7 @@ static partial class CoverFallback
         if (response.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
 
         await using Stream body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        var image = new MemoryStream();
+        var image = new MemoryStream((int)(response.Content.Headers.ContentLength ?? 0));
         await CopyLimitedAsync(body, image, MaxImageBytes, token).ConfigureAwait(false);
         if (image.Length == 0) return null;
         image.Position = 0;

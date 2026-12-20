@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
@@ -69,9 +69,10 @@ sealed class Shelf
     bool AddNew(IEnumerable<string> paths)
     {
         var added = new List<Item>();
+        var pathsSeen = _items.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (string path in paths)
         {
-            if (_items.Any(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
+            if (!pathsSeen.Add(path)) continue;
             var fresh = new Item(path);
             _items.Add(fresh);
             added.Add(fresh);

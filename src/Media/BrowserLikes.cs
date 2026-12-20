@@ -36,11 +36,52 @@ sealed class BrowserLikes : IDisposable
         internal ConcurrentDictionary<string, TaskCompletionSource<Track?>> Requests { get; } = new();
     }
 
-    internal BrowserLikes(string code)
+    sealed record Transfer(int Id,string Name,string Started,long Received,long Total,bool Paused);
+    static readonly ConcurrentDictionary<Guid,(Connection Owner,LiveTask[] Rows)> Transfers=new();
+    internal static LiveTask[] Downloads()=>Transfers.Values.SelectMany(t=>t.Rows).ToArray();
+
+    static void SetDownloads(Connection owner,JsonElement items)
+    {
+        var rows=new List<LiveTask>();
+        foreach(var d in items.Deserialize<Transfer[]>(Json) ?? [])
+        {
+            if(d.Id<0 || string.IsNullOrEmpty(d.Started) || string.IsNullOrWhiteSpace(d.Name) || d.Received<0) continue;
+            int? pct=d.Total>0 ? (int)Math.Clamp(100d*d.Received/d.Total,0,99) : null;
+            static string Size(long n)=>n>=1073741824 ? $"{n/1073741824d:0.##} ГБ" : n>=1048576 ? $"{n/1048576d:0.#} МБ" : $"{n/1024} КБ";
+            string info=(d.Paused?"Пауза":"Браузер")+" · "+Size(d.Received)+(d.Total>0?" из "+Size(d.Total):"");
+            rows.Add(new(d.Name,info,pct.HasValue?$"{pct}%":"",pct,true,d.Paused,Paused:d.Paused,
+                Browser:owner.Id,DownloadId:d.Id,Started:d.Started));
+        }
+        Transfers[owner.Id]=(owner,rows.ToArray());
+    }
+
+    internal static async Task<bool> ChangeDownload(LiveTask t)
+    {
+        if(!Transfers.TryGetValue(t.Browser,out var source) || !source.Rows.Any(r=>r.DownloadId==t.DownloadId && r.Started==t.Started && r.Waiting==t.Waiting)) return false;
+        using var timeout=new CancellationTokenSource(4000);
+        var c=source.Owner;
+        try
+        {
+            await c.SendLock.WaitAsync(timeout.Token);
+            try { await SendAsync(c.Socket,new {action="download",downloadId=t.DownloadId,started=t.Started,pause=!t.Waiting},timeout.Token); }
+            finally { c.SendLock.Release(); }
+            while(Transfers.TryGetValue(t.Browser,out var current))
+            {
+                var row=current.Rows.FirstOrDefault(r=>r.DownloadId==t.DownloadId && r.Started==t.Started);
+                if(row==null) return false;
+                if(row.Waiting!=t.Waiting) return true;
+                await Task.Delay(80,timeout.Token);
+            }
+        }
+        catch(Exception ex) when(ex is OperationCanceledException or WebSocketException or ObjectDisposedException) {}
+        return false;
+    }
+
+    internal BrowserLikes(string code,int port=Port)
     {
         _secret = Convert.FromHexString(code);
         _spotifySecret = HMACSHA256.HashData(_secret, "spotify-desktop"u8);
-        _listener.Prefixes.Add($"http://127.0.0.1:{Port}{Path}");
+        _listener.Prefixes.Add($"http://127.0.0.1:{port}{Path}");
     }
 
     internal bool Connected => _connections.Values.Any(connection => !connection.SpotifyDesktop);
@@ -84,7 +125,7 @@ sealed class BrowserLikes : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
-            var buffer = new byte[8192];
+            var buffer = new byte[65536];
             string? nonce = await ReceiveAsync(socket, buffer, timeout.Token);
             if (nonce is not { Length: 64 } || !nonce.All(Uri.IsHexDigit)) return;
             string challenge = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -111,6 +152,11 @@ sealed class BrowserLikes : IDisposable
                 if (message == "ping") continue;
                 using var result = JsonDocument.Parse(message);
                 var root = result.RootElement;
+                if(!spotifyDesktop && root.TryGetProperty("downloads",out var downloads))
+                {
+                    SetDownloads(connection,downloads);
+                    continue;
+                }
                 if (root.TryGetProperty("id", out var id) && id.GetString() is { } key
                     && connection.Requests.TryGetValue(key, out var pending))
                 {
@@ -126,6 +172,7 @@ sealed class BrowserLikes : IDisposable
         {
             if (connection is not null)
             {
+                Transfers.TryRemove(connection.Id,out _);
                 _connections.TryRemove(connection.Id, out _);
                 foreach (var request in connection.Requests.Values) request.TrySetResult(null);
                 Changed?.Invoke();

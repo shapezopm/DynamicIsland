@@ -83,7 +83,8 @@ public partial class MainWindow
 
     void SetIntegrationStatus(string name, string status, Brush color)
     {
-        var (dot, detail, row) = _integrationRows[name];
+        if (!_integrationRows.TryGetValue(name, out var item)) return;
+        var (dot, detail, row) = item;
         dot.Fill = color;
         if (detail.Text == status) return;
         detail.Text = status;
@@ -97,7 +98,7 @@ public partial class MainWindow
         RefreshIntegrationPlayback();
     }
 
-    void IntegrationsBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.LyricsSettings);
+    void IntegrationsBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Actions);
 
     async void RefreshIntegrationPlayback()
     {

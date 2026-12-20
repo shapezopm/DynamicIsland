@@ -15,9 +15,9 @@ namespace DynamicIsland;
 
 public partial class MainWindow : Window
 {
-    enum View { Idle, Media, Timer, Record, Volume, Charge, Focus, AlarmCompact, StopwatchCompact, Toast, Notice, MediaBig, IdleBig, TimerBig, TimerSet, RecordBig, RecordSet, ClockAlarm, ClockStopwatch, ClockSettings, ClockAlarmAlert, Menu, Settings, Look, Shelf, Weather, Qr, Update, Sources, Lyrics, Loading, LyricsSources, MiniSettings, LyricsSettings, Integrations, BrowserMusic, Headset, SystemToggle, Brightness, LyricsManual, Voice, VoiceBig, Message, Discord, DiscordVoice, DiscordMessages, DiscordPlugin, LyricsDiagnostics, BrowserMusicGuide }
+    enum View { Karaoke, Actions, Activity, Activities, Mixer, Idle, Media, Timer, Record, Volume, Charge, Focus, AlarmCompact, StopwatchCompact, Toast, Notice, MediaBig, IdleBig, TimerBig, TimerSet, RecordBig, RecordSet, ClockAlarm, ClockStopwatch, ClockSettings, ClockAlarmAlert, Menu, Settings, Look, Shelf, Weather, Qr, Update, Sources, Lyrics, Loading, LyricsSources, MiniSettings, LyricsSettings, Integrations, BrowserMusic, Headset, SystemToggle, Brightness, LyricsManual, Voice, VoiceBig, Message, Discord, DiscordVoice, DiscordMessages, DiscordPlugin, LyricsDiagnostics, BrowserMusicGuide, Flex }
 
-    enum Panel { None, Player, Timer, TimerSet, ClockAlarm, ClockStopwatch, ClockSettings, Record, Menu, Settings, Look, Shelf, Weather, Qr, Update, Sources, Lyrics, LyricsSources, MiniSettings, LyricsSettings, Integrations, BrowserMusic, LyricsManual, Voice, Discord, DiscordVoice, DiscordMessages, DiscordPlugin, LyricsDiagnostics, BrowserMusicGuide }
+    enum Panel { None, Karaoke, Actions, Mixer, Activities, Player, Timer, TimerSet, ClockAlarm, ClockStopwatch, ClockSettings, Record, Menu, Settings, Look, Shelf, Weather, Qr, Update, Sources, Lyrics, LyricsSources, MiniSettings, LyricsSettings, Integrations, BrowserMusic, LyricsManual, Voice, Discord, DiscordVoice, DiscordMessages, DiscordPlugin, LyricsDiagnostics, BrowserMusicGuide, Flex }
 
     readonly record struct PillShape(double Width, double Height, double Radius);
 
@@ -48,12 +48,18 @@ public partial class MainWindow : Window
         [View.ClockAlarm] = ClockShape,
         [View.ClockStopwatch] = ClockShape,
         [View.ClockSettings] = ClockShape,
-        [View.ClockAlarmAlert] = new(244, 106, 32),
-        [View.RecordBig] = new(DiscordAndObsWidth, 120, 34),
-        [View.RecordSet] = new(DiscordAndObsWidth, 96, 30),
+        [View.ClockAlarmAlert] = new(268, 106, 32),
+        [View.RecordBig] = new(DiscordAndObsWidth, 106, 32),
+        [View.RecordSet] = new(DiscordAndObsWidth, 106, 32),
+        [View.Karaoke] = new(380,400,36),
+        [View.Mixer] = new(364,140,34),
+        [View.Activities] = new(360,164,34),
+        [View.Activity] = new(242,34,17),
         [View.Menu] = new(300, 368, 34),
-        [View.Settings] = new(320, 492, 34),
-        [View.MiniSettings] = new(300, 250, 34),
+        [View.Flex] = new(346, 406, 34),
+        [View.Actions] = new(320, 218, 34),
+        [View.Settings] = new(320, 378, 34),
+        [View.MiniSettings] = new(320, 250, 34),
         [View.Look] = new(352, LookHeight, 34),
         [View.Shelf] = new(380, 144, 34),
         [View.Weather] = new(522, 190, 30),
@@ -75,7 +81,7 @@ public partial class MainWindow : Window
         [View.DiscordVoice] = new(340, 296, 34),
         [View.DiscordMessages] = new(340, 298, 34),
         [View.DiscordPlugin] = new(342, 218, 34),
-        [View.Loading] = new(118, 34, 17),
+        [View.Loading] = new(148, 34, 17),
     };
 
     readonly record struct MediaSpot(
@@ -92,9 +98,9 @@ public partial class MainWindow : Window
         [View.MediaBig] = new(20, 20, 64, 22, 52, 38, 26, 1),
     };
 
-    static readonly View[] MenuPages = [View.Discord, View.Settings, View.Look, View.TimerSet, View.TimerBig, View.ClockAlarm, View.ClockStopwatch, View.ClockSettings, View.RecordSet, View.RecordBig, View.Shelf, View.Weather, View.Qr];
+    static readonly View[] MenuPages = [View.Mixer, View.Discord, View.Settings, View.Look, View.TimerSet, View.TimerBig, View.ClockAlarm, View.ClockStopwatch, View.ClockSettings, View.RecordSet, View.RecordBig, View.Shelf, View.Weather, View.Qr];
 
-    static readonly View[] SettingsPages = [View.Update, View.LyricsSettings, View.MiniSettings];
+    static readonly View[] SettingsPages = [View.Actions, View.Flex, View.Update, View.LyricsSettings, View.MiniSettings];
 
 
     const double HostWidth = 620, HostHeight = 592;
@@ -136,20 +142,6 @@ public partial class MainWindow : Window
     {
         _lyrics = new(context: new DispatcherSynchronizationContext(Dispatcher));
         InitializeComponent();
-        LoadPlayerLayout();
-        InitializeIntegrations();
-        Width *= LargestScale / 100.0;
-        Height = Height * LargestScale / 100.0 + LargestGap;
-
-        _dim = BrushResource("Dim");
-        _orange = BrushResource("Orange");
-        _green = BrushResource("Green");
-        _red = BrushResource("Red");
-        _indigo = BrushResource("Indigo");
-        _clockStopwatchLoop = new FrameLoop(_ => DrawClockStopwatch());
-        InitTimerPresets();
-        InitClockTools();
-
         _views = new()
         {
             [View.Idle] = IdleView,
@@ -169,45 +161,35 @@ public partial class MainWindow : Window
             [View.MediaBig] = MediaBigView,
             [View.IdleBig] = IdleBigView,
             [View.TimerBig] = TimerBigView,
-            [View.TimerSet] = TimerSetView,
-            [View.ClockAlarm] = ClockAlarmView,
-            [View.ClockStopwatch] = ClockStopwatchView,
-            [View.ClockSettings] = ClockSettingsView,
             [View.ClockAlarmAlert] = ClockAlarmAlertView,
             [View.RecordBig] = RecordBigView,
-            [View.RecordSet] = RecordSetView,
-            [View.Menu] = MenuView,
-            [View.Settings] = SettingsView,
-            [View.MiniSettings] = MiniSettingsView,
-            [View.Look] = LookView,
-            [View.Shelf] = ShelfView,
-            [View.Weather] = WeatherView,
-            [View.Qr] = QrView,
-            [View.Update] = UpdatePage,
-            [View.LyricsSettings] = LyricsPage,
-            [View.Integrations] = IntegrationsView,
-            [View.BrowserMusic] = BrowserMusicView,
-            [View.BrowserMusicGuide] = BrowserMusicGuideView,
-            [View.Lyrics] = LyricsView,
-            [View.LyricsSources] = LyricsSourcesView,
-            [View.LyricsManual] = LyricsManualView,
-            [View.LyricsDiagnostics] = LyricsDiagnosticsView,
+            [View.Activity] = ActivityView,
             [View.Voice] = VoiceView,
             [View.VoiceBig] = VoiceBigView,
             [View.Message] = MessageView,
-            [View.Discord] = DiscordPage,
-            [View.DiscordVoice] = DiscordVoicePage,
-            [View.DiscordMessages] = DiscordMessagesPage,
-            [View.DiscordPlugin] = DiscordPluginPage,
             [View.Loading] = LoadingView,
         };
+
+        _hideAtEdge = new DelayedAction(HideAtEdge);
+        LoadPlayerLayout();
+        Width *= LargestScale / 100.0;
+        _shrinkBuffer = new DelayedAction(ShrinkBuffer);
+
+        _dim = BrushResource("Dim");
+        _orange = BrushResource("Orange");
+        _green = BrushResource("Green");
+        _red = BrushResource("Red");
+        _indigo = BrushResource("Indigo");
+        _clockStopwatchLoop = new FrameLoop(_ => DrawClockStopwatch());
+        InitClockTools();
+
         _spotSprings = [_coverLeft, _coverTop, _coverSize, _barsRight, _barsCenterY, _barsWidth, _barsHeight, _barsOpen];
         _springs =
         [
-            _width, _height, _radius, _scale, _offsetY, _userScale, _topGap, _bubbleSplit, _bubbleScale, _bubbleBelow,
+            _width, _height, _radius, _scale, _offsetY, _userScale, _topGap, _edgeShown, _edgePull, _bubbleSplit, _bubbleScale, _bubbleBelow,
             _leftClockSplit, _leftClockScale, _bubbleRecord, _bubbleTimer, _bubbleAlarm, _bubbleStopwatch, _inlineClockWidth,
             _bubbleShelf, _shelfBubbleWidth, _callVoiceSplit, _callVoiceScale, _callVoiceLean,
-            _shelfScroll, _weatherScroll, _weatherDaysScroll, _weatherPageSpring, _lookScroll, _updateNotesScroll, _volumeOvershoot, _leanX, _coverScale, _coverSnapX, _coverSnapY, _lyricSnapX, _lyricSnapY, .. _spotSprings,
+            _shelfScroll, _weatherScroll, _weatherDaysScroll, _weatherPageSpring, _lookScroll, _updateNotesScroll, _volumeOvershoot, _brightnessOvershoot, _leanX, _coverScale, _coverSnapX, _coverSnapY, _lyricSnapX, _lyricSnapY, .. _spotSprings,
         ];
         _timerTint = new SolidColorBrush(_orange.Color);
         _recordTint = new SolidColorBrush(_red.Color);
@@ -217,22 +199,30 @@ public partial class MainWindow : Window
         _forcedTimerSeconds = double.TryParse(Argument("--timer"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ? seconds : 0;
         _forcedHeadsetCharge = int.TryParse(Argument("--headset"), out int charge) ? Math.Clamp(charge, 0, 100) : Headset.Unknown;
 
+        _pageIntent.Tick += PrepareHoveredPage;
         _shapeLoop = new FrameLoop(AdvanceShape, longestStep: 0.24, observeFrame: ObserveShapeFrame);
         _restoreAnimationEffects = new DelayedAction(RestoreAnimationEffects);
         _glass = new Glass(this);
+        SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged && _glass.IsOn) _glass.Place();
+        };
         _eqLoop = new FrameLoop(AdvanceEq, EqFrameSeconds, observeFrame: _adaptivePlayerEffects ? ObservePlayerFrame : null);
         _seekLoop = new FrameLoop(AdvanceSeek);
+        SeekArea.MouseEnter += (_, _) => WakeSeek();
+        SeekArea.MouseLeave += (_, _) => WakeSeek();
+        if (App.RenderRecovery) Height = BufferHeight(0, 1);
         _partLoop = new FrameLoop(AdvanceLyricParting);
         _transientTimeout = new DelayedAction(EndTransient);
         _collapseTimeout = new DelayedAction(Collapse);
         _awayTimeout = new DelayedAction(ReturnFromAway);
         _overshootTimeout = new DelayedAction(ReleaseVolumeOvershoot);
+        _brightnessOvershootTimeout = new DelayedAction(ReleaseBrightnessOvershoot);
         _dragLeaveTimeout = new DelayedAction(OnDragLeft);
         _shelfBubbleTimeout = new DelayedAction(HideShelfBubble);
 
         _media = new MediaService(Dispatcher);
         _media.Changed += OnMediaChanged;
-        StartBrowserLikes();
         _lyrics.Changed += OnLyricsChanged;
         _network = new NetworkService(Dispatcher);
         _network.Changed += OnNetworkChanged;
@@ -243,8 +233,6 @@ public partial class MainWindow : Window
         _obs.Changed += OnObsChanged;
         _obs.Saved += OnRecordingSaved;
         _weather.Changed += SyncWeather;
-        WireWeatherPane();
-        EnableSmoothListScroll(ClockStopwatchLaps);
 
         _discord = new DiscordService(Dispatcher);
         PrepareDiscord();
@@ -256,31 +244,42 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         Closed += (_, _) => {
             _clipboardShelfCapture?.Dispose(); _spacePlaybackHook?.Dispose();
+            StopBrightnessMonitoring();
             _shelfBubbleTimeout.Cancel();
+            _pageIntent.Stop();
+            _shrinkBuffer.Cancel();
             _weatherLocationSearch?.Cancel();
             _weatherPreload.Cancel();
             _weather.Stop();
             _alarm.Stop();
+            _previewLoop?.Stop();
+            SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
             SystemEvents.TimeChanged -= OnClockSystemTimeChanged;
             _clockAlarmWake.Dispose();
             _clockStopwatchLoop.Stop();
             ClosePointerLyric();
+            _hideAtEdge.Cancel();
+            _scanVersion++;
+            _activityService.Dispose();
+            _audio.Dispose();
             _discord.Dispose();
             StopTrackLikes();
         };
     }
 
+    static void PrepareView(FrameworkElement view)
+    {
+        view.RenderTransformOrigin = new Point(0.5, 0.5);
+        var transforms = CreateViewTransforms();
+        transforms.Children.Add(new TranslateTransform());
+        view.RenderTransform = transforms;
+        view.Visibility = Visibility.Collapsed;
+        view.Opacity = 0;
+    }
+
     void PrepareViews()
     {
-        foreach (FrameworkElement view in _views.Values)
-        {
-            view.RenderTransformOrigin = new Point(0.5, 0.5);
-            var transforms = CreateViewTransforms();
-            transforms.Children.Add(new TranslateTransform());
-            view.RenderTransform = transforms;
-            view.Visibility = Visibility.Collapsed;
-            view.Opacity = 0;
-        }
+        foreach (FrameworkElement view in _views.Values) PrepareView(view);
         IdleView.Visibility = Visibility.Visible;
         IdleView.Opacity = 1;
 
@@ -344,6 +343,11 @@ public partial class MainWindow : Window
 
     IntPtr OnShellMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (Native.IsBrightnessShellSignal(msg, wParam))
+        {
+            OnBrightnessShellInput();
+            return IntPtr.Zero; // Observe only; leave normal shell processing untouched.
+        }
         switch (Native.MediaKeyOf(msg, wParam, lParam))
         {
             case Native.MediaKey.VolumeUp when IsVolumeAtLimit(true):
@@ -366,8 +370,12 @@ public partial class MainWindow : Window
 
     async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        StartBrowserLikes();
+        PreviewMouseLeftButtonDown += StartIslandMove;
+        Closed += (_,_) => { CloseLabels(); CloseScreens(); };
         CenterOnScreen();
-        SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.InvokeAsync(CenterOnScreen);
+        SystemEvents.DisplaySettingsChanged += DisplaysChanged;
+        SyncActivities();
         SystemEvents.TimeChanged += OnClockSystemTimeChanged;
         UpdateClock();
         StartDiscord();
@@ -382,6 +390,8 @@ public partial class MainWindow : Window
         Safely(WarmSavedWeatherAsync);
         PlayIntro();
         _ticker.Start();
+        if (Environment.GetCommandLineArgs().Contains("--glass-lab"))
+            GlassSession.Open(this, Body);
         if (_forcedTimerSeconds > 0) StartTimer(TimeSpan.FromSeconds(_forcedTimerSeconds));
         _ = CheckStartupUpdateAsync();
         if (_forcedHeadsetCharge >= 0)
@@ -397,8 +407,7 @@ public partial class MainWindow : Window
 
     void CenterOnScreen()
     {
-        Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
-        Top = 0;
+        PlaceDisplays();
         _glass.Place();
     }
 
@@ -417,7 +426,13 @@ public partial class MainWindow : Window
         _media.Changed -= OnMediaChanged;
         _lyrics.Dispose();
         _ticker.Stop();
+        SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
+        _hideAtEdge.Cancel();
+        _scanVersion++;
+        _activityService.Dispose();
+        _audio.Dispose();
         _spacePlaybackHook?.Dispose();
+        StopBrightnessMonitoring();
         _alarm.Stop();
         _pointerLyric?.ShowLine("", 0, 0);
         _restoreAnimationEffects.Cancel();
@@ -436,6 +451,9 @@ public partial class MainWindow : Window
         if (ClockAlarmUsesSpace()) return true;
         if (StopwatchShortcutActive() || TimerShortcutActive()) return true;
         if (!_media.HasTrack) return false;
+        if (_panel == Panel.Karaoke)
+            return _view == View.Karaoke && KaraokePage.IsMouseOver && !_hiddenByFullscreen
+                && !_sentAway && Mouse.Captured == null && !_draggingOut && !_pickingFiles;
         if (ShowsVoice && _view == View.Voice && _panel == Panel.None)
             return Island.IsMouseOver || Bubble.IsMouseOver;
         if (CallMediaPrimary && _view == View.Media && _panel == Panel.None)
@@ -504,6 +522,14 @@ public partial class MainWindow : Window
     {
         UpdateVoiceTime();
         _ticks++;
+        if (Settings.AutoUpdate && _ticks % (60 * ClockUpdateTicks) == 0)
+            _ = CheckUpdatesAsync();
+        if (_ticks % 3 == 0 && _screens.Count > 0) Safely(RefreshScreens);
+        if (_ticks % 3 == 0) Safely(FollowWindow);
+        if (_ticks % 5 == 0 && _view == View.Mixer) Safely(RefreshMixer);
+        if (Settings.TrackOperations) _ = ScanActivities();
+        if (_view == View.Media && _ticks % 3 == 0) UpdateMiniProgress();
+
         Safely(TaskbarHiddenOpacity.Poll);
         Safely(PollVolume);
         Safely(PollBrightness);
@@ -531,7 +557,7 @@ public partial class MainWindow : Window
             Safely(StayOnTop);
             Safely(PollTrackLikes);
             Safely(RefreshIntegrationPlayback);
-            if (_view == View.MediaBig || _panel == Panel.LyricsSources) Safely(_lyrics.PollApplicationLyrics);
+            if (_view is View.MediaBig or View.Karaoke || _panel == Panel.LyricsSources) Safely(_lyrics.PollApplicationLyrics);
             if (_media.IsPlaying) _lastPlayedAt = DateTime.UtcNow;
             Safely(UpdateView);
         }
@@ -539,6 +565,7 @@ public partial class MainWindow : Window
 
     View TargetView()
     {
+        if (_showingUpdateFinish) return View.Loading;
         if (_forcedView is null && _transientView == View.Message && _panel == Panel.Player)
             return View.Message;
 
@@ -549,7 +576,12 @@ public partial class MainWindow : Window
             Panel.DiscordMessages => View.DiscordMessages,
             Panel.DiscordPlugin => View.DiscordPlugin,
             Panel.Voice => ShowsVoice ? View.VoiceBig : View.IdleBig,
+            Panel.Karaoke => _media.HasTrack ? View.Karaoke : View.IdleBig,
+            Panel.Mixer => View.Mixer,
+            Panel.Activities => View.Activities,
             Panel.Menu => View.Menu,
+            Panel.Flex => View.Flex,
+            Panel.Actions => View.Actions,
             Panel.Settings => View.Settings,
             Panel.MiniSettings => View.MiniSettings,
             Panel.Look => View.Look,
@@ -573,8 +605,8 @@ public partial class MainWindow : Window
             Panel.Timer when _countdown.IsActive => View.TimerBig,
             Panel.Timer or Panel.Player => _media.HasTrack || HoldingCallTrack ? View.MediaBig : View.IdleBig,
             _ when FullscreenClock => View.Idle,
-            _ => _transientView ?? (_updater.State == Updater.Stage.Loading ? View.Loading
-                : CallMediaPrimary ? View.Media : ShowsVoice ? View.Voice : IsMediaActive ? View.Media : _obs.Recording ? View.Record : CompactClockView()),
+            _ => _transientView ?? (UpdateLoading ? View.Loading
+                : CallMediaPrimary ? View.Media : ShowsVoice ? View.Voice : IsMediaActive ? View.Media : HasActivity ? View.Activity : _obs.Recording && !MovedAway(Role.Record) ? View.Record : CompactClockView()),
         };
         return target == View.Toast && !_media.HasTrack ? View.Idle : target;
     }
@@ -611,10 +643,14 @@ public partial class MainWindow : Window
 
     void MorphTo(View target)
     {
+        Page(target);
         View previous = _view;
         PillShape from = ShapeOf(previous);
         _clockRailTransition = _clockRailTransition || IsExpandedClock(previous) || IsExpandedClock(target);
         _view = target;
+        if (target == View.Karaoke) UpdateKaraoke();
+        if (target == View.Mixer) RefreshMixer();
+        if (target == View.Activities) ShowActivities(_activities);
         if (previous is View.ClockAlarm or View.Qr or View.LyricsManual or View.LyricsDiagnostics && _textEntryOpen)
             SetTextEntry(false);
         if (target == View.ClockAlarm) SetClockAlarmEditor(false, animate: false);
@@ -642,9 +678,6 @@ public partial class MainWindow : Window
             _width.Tune(340, 31);
             _height.Tune(300, 31);
         }
-        if ((ShadowOpacity(_height.Value) > 0 || ShadowOpacity(to.Height) > 0)
-            && (_width.Value != to.Width || _height.Value != to.Height || _radius.Value != to.Radius))
-            DeferShadowDuringTransition();
         foreach (Spring spring in _spotSprings) spring.Tune(_height.Stiffness, _height.Damping);
 
         _morphing = true;
@@ -692,7 +725,8 @@ public partial class MainWindow : Window
         parent == View.LyricsSources && page is (View.LyricsManual or View.LyricsDiagnostics or View.Lyrics) ||
         parent is (View.TimerSet or View.TimerBig) && page == View.ClockSettings ||
         parent == View.Menu && MenuPages.Contains(page) || parent == View.Settings && SettingsPages.Contains(page)
-        || parent == View.LyricsSettings && page == View.Integrations
+        || parent == View.Menu && page == View.Activities
+        || parent == View.Actions && page == View.Integrations
         || parent == View.Integrations && page == View.BrowserMusic
         || parent == View.BrowserMusic && page == View.BrowserMusicGuide;
 
@@ -700,6 +734,7 @@ public partial class MainWindow : Window
     {
         View.Voice => PillShapes[view] with { Width = _voiceWidth },
         View.VoiceBig => PillShapes[view] with { Height = VoiceBigView.Height },
+        View.Loading => PillShapes[view] with { Width = LoadingView.Width },
         View.Idle => PillShapes[view] with { Width = IdleView.Width },
         View.Timer or View.AlarmCompact or View.StopwatchCompact when Settings.ClockActivitiesInline =>
             PillShapes[view] with { Width = CompactClockBaseWidth(view) },
@@ -708,14 +743,17 @@ public partial class MainWindow : Window
         View.Update => PillShapes[view] with { Height = UpdatePage.Height },
         View.DiscordMessages => PillShapes[view] with { Height = DiscordMessagesPage.Height },
         View.DiscordPlugin => PillShapes[view] with { Height = DiscordPluginPage.Height },
+        View.Mixer => PillShapes[view] with { Height = MixerPage.Height },
+        View.Activities => PillShapes[view] with { Height = ActivitiesPage.Height },
+        View.Flex => PillShapes[view] with { Height = FlexView.Height },
         View.Weather => PillShapes[view] with { Height = WeatherView.Height },
         View.ClockAlarmAlert => PillShapes[view] with { Height = ClockAlarmAlertView.Height },
         View.Qr => PillShapes[view] with { Height = QrTargetHeight },
         View.Look => PillShapes[view] with { Height = LookView.Height },
         // Constant height: the shelf row stays in the menu, dimmed when the shelf is off.
         View.Menu => PillShapes[view] with { Height = MenuView.Height },
-        View.Settings or View.LyricsSettings or View.Integrations or View.BrowserMusic or View.BrowserMusicGuide
-            => PillShapes[view] with { Height = ContentPageHeight((Grid)_views[view]) },
+        View.Actions or View.Settings or View.LyricsSettings or View.Integrations or View.BrowserMusic or View.BrowserMusicGuide
+            => PillShapes[view] with { Height = ContentPageHeight((Grid)Page(view)) },
         View.LyricsSources => PillShapes[view] with { Height = LyricsSourcesView.Height },
         View.LyricsManual => PillShapes[view] with { Height = LyricsManualView.Height },
         _ => PillShapes[view],
@@ -735,8 +773,12 @@ public partial class MainWindow : Window
             UpdateTargets();
     }
 
+    internal static bool CanInterrupt(bool ringing, bool gaming, bool force, bool isAlarm) =>
+        (!ringing || isAlarm) && (!gaming || force);
+
     void ShowTransient(View view, double seconds, bool force = false)
     {
+        if (!CanInterrupt(_ringing, Settings.GameMode, force, view == View.ClockAlarmAlert || view == View.Notice && NoticeIcon.Kind == Glyph.Bell)) return;
         if (force) _panel = Panel.None;
         else
         {
@@ -770,6 +812,8 @@ public partial class MainWindow : Window
         if (panel != Panel.Weather) CancelWeatherGesture();
         if (panel != Panel.Weather && WeatherSubpageOpen) CloseWeatherSubpages();
         if (panel != Panel.Lyrics && _lyricsEditorOpen) CloseLyricsEditor();
+        if (panel != Panel.Shelf) CancelClear();
+
         _panel = panel;
         if (panel != Panel.None) DismissTrackPreviews();
         _transientView = null;
@@ -783,6 +827,8 @@ public partial class MainWindow : Window
         if (panel != Panel.Weather) CancelWeatherGesture();
         if (panel != Panel.Weather && WeatherSubpageOpen) CloseWeatherSubpages();
         if (panel != Panel.Lyrics && _lyricsEditorOpen) CloseLyricsEditor();
+        if (panel != Panel.Shelf) CancelClear();
+
         _panel = panel;
         if (panel != Panel.None) DismissTrackPreviews();
         UpdateView();
@@ -792,7 +838,7 @@ public partial class MainWindow : Window
     {
         // The read-only report never holds the island open: leaving it collapses normally, and its keyboard hook is released.
         bool reportOnly = _panel == Panel.LyricsDiagnostics;
-        if (_hovered || _pickingFiles || WeatherTyping || _lyricsEditorOpen || _textEntryOpen && !reportOnly
+        if (_view == View.Karaoke || _hovered || _draggingOut || _pickingFiles || WeatherTyping || _lyricsEditorOpen || _textEntryOpen && !reportOnly
             || _weatherGesture.Active || _weatherPan is not null) return;
         if (reportOnly) SetTextEntry(false);
         ShowPanel(Panel.None);

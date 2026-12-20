@@ -50,19 +50,32 @@ sealed class LyricsService : IDisposable
     internal Task PendingLoad { get; private set; } = Task.CompletedTask;
     internal LyricsDiagnostics Diagnostics { get; }
     internal bool HasManualSelection => _selected is not null;
-    // Текст для трека отключён: галочка «Автоматически» снята и ни один источник не выбран.
+    // Per-track visibility is independent of a pinned source or the global lyrics setting.
     internal bool IsOff => _preference?.Off == true;
 
     internal void TurnOff(TrackSnapshot expected)
     {
-        if (!expected.SameIdentity(_track) || _selected is not null) return;
+        if (!expected.SameIdentity(_track) || !_enabled || IsOff) return;
         Interlocked.Increment(ref _requestVersion);
         CancelLoad();
         _refining = false;
-        _preference = (_preference ?? new LyricsSearchPreference(expected.Title, expected.Artist)) with { Selected = null, Off = true };
+        IsPending = false;
+        _loadedWithoutDuration = false;
+        _heldDocument = _retainedDocument = null;
+        _preference = (_preference ?? new LyricsSearchPreference(expected.Title, expected.Artist)) with { Selected = _selected, Off = true };
         _preferences?.Set(expected, _preference);
         PublishResult();
     }
+    internal Task ShowTrackLyricsAsync(TrackSnapshot expected)
+    {
+        if (!expected.SameIdentity(_track) || !IsOff || !_enabled) return Task.CompletedTask;
+        if (_selected is null) return UseAutomaticAsync();
+        _preference = _preference! with { Off = false };
+        _preferences?.Set(expected, _preference);
+        PublishResult();
+        return Task.CompletedTask;
+    }
+
     internal bool IsSearchingSources => _providerSearching || _refining || IsPending;
 
     internal void HoldDocument() => _heldDocument = Result.Candidate;
@@ -258,7 +271,7 @@ sealed class LyricsService : IDisposable
         PublishResult();
         return true;
     }
-    public Line[] LinesFor(TrackDuration duration) => _track is null ? None
+    public Line[] LinesFor(TrackDuration duration) => _track is null || IsOff ? None
         : Match(_track with { Duration = duration }).Lines;
 
     public TimeSpan UsualLength => !IsPending && Result.Candidate is { } candidate
@@ -566,7 +579,7 @@ sealed class LyricsService : IDisposable
     // known. The other candidates of that source are kept in the pool, so alternatives from it still take part.
     Task StartRetry(bool skipHeldSource)
     {
-        if (_selected is not null || !_enabled || _track is not { } track || string.IsNullOrWhiteSpace(track.Title)) return Task.CompletedTask;
+        if (IsOff || _selected is not null || !_enabled || _track is not { } track || string.IsNullOrWhiteSpace(track.Title)) return Task.CompletedTask;
         LyricsCandidate? shown = Result.Candidate is { HasValidSync: true } candidate ? candidate : null;
         if (shown is not null) _retainedDocument = shown;
         LyricSource heldFlag = shown is null ? 0 : LyricsSources.Flag(shown.ProviderId);
@@ -614,7 +627,7 @@ sealed class LyricsService : IDisposable
         ResetPool();
         _checkedExactCache = false;
         _refining = false;
-        IsPending = _enabled && _track is { } track && !string.IsNullOrWhiteSpace(track.Title);
+        IsPending = _enabled && !IsOff && _track is { } track && !string.IsNullOrWhiteSpace(track.Title);
         PublishResult();
         Task clear = _cache?.ClearAsync(_lifetime.Token) ?? Task.CompletedTask;
         _cacheClearTask = ObserveClearAsync(clear);
@@ -636,7 +649,7 @@ sealed class LyricsService : IDisposable
         await PublishOnContextAsync(() =>
         {
             if (_disposed || version != Volatile.Read(ref _requestVersion)) return;
-            if (!_enabled || _track is not { } track || string.IsNullOrWhiteSpace(track.Title))
+            if (!_enabled || IsOff || _track is not { } track || string.IsNullOrWhiteSpace(track.Title))
             {
                 IsPending = false;
                 PublishResult();

@@ -33,6 +33,7 @@ public partial class MainWindow
 
     void RefreshDiscordPluginPage()
     {
+        SereinSwitch.Set(Settings.SereinEnabled, false);
         bool vencordConnected = VencordPluginConnected;
         bool betterConnected = !_discordDemo && _discord.IsBridgeConnected && !vencordConnected;
         bool betterFound = PluginInstaller.HasBetterDiscord;

@@ -44,7 +44,7 @@ internal sealed class LyricsRemoteHttp(HttpClient? http, LyricsRemoteCoordinator
             if ((int)response.StatusCode is >= 300 and < 400) throw new HttpRequestException("Redirect refused");
             if (response.Content.Headers.ContentLength > maxBodyBytes) throw new IOException("PayloadTooLarge");
             await using Stream stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
-            using var body = new MemoryStream();
+            using var body = new MemoryStream((int)(response.Content.Headers.ContentLength ?? 0));
             byte[] buffer = new byte[8192];
             int read;
             while ((read = await stream.ReadAsync(buffer, deadline.Token).ConfigureAwait(false)) > 0)
@@ -52,7 +52,7 @@ internal sealed class LyricsRemoteHttp(HttpClient? http, LyricsRemoteCoordinator
                 if (body.Length + read > maxBodyBytes) throw new IOException("PayloadTooLarge");
                 body.Write(buffer, 0, read);
             }
-            return Encoding.UTF8.GetString(body.ToArray());
+            return Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length);
         }
         finally { coordinator.Gate.Release(); }
     }

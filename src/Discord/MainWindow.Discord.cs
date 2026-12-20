@@ -35,7 +35,7 @@ public partial class MainWindow
 
     readonly bool _discordDemo = Environment.GetCommandLineArgs().Contains("--demo");
     bool DiscordActive => Settings.DiscordEnabled || _discordDemo;
-    bool ShowsVoice => DiscordActive && Settings.DiscordVoice && _discord.InCall;
+    bool ShowsVoice => !MovedAway(Role.Discord) && DiscordActive && Settings.DiscordVoice && _discord.InCall;
 
     void PrepareDiscord()
     {
@@ -51,6 +51,7 @@ public partial class MainWindow
 
     void StartDiscord()
     {
+        SyncSerein();
         if (!DiscordActive)
         {
             SyncVoice();
@@ -104,16 +105,19 @@ public partial class MainWindow
     void SyncDiscordTexts()
     {
         bool linked = DiscordActive && _discord.Linked;
-        MenuDiscord.Text = !DiscordActive ? "выкл" : _discord.InCall ? "в звонке" : linked ? "подключён" : "ждёт Discord";
-        DiscordDot.Fill = linked ? _green : (Brush)FindResource("Faint");
-        DiscordStatus.Text = !DiscordActive ? "Выключено" : linked ? "Подключён"
-            : _discord.Started ? "Ожидает Discord" : "Подключение не запущено";
-        DiscordStatusMode.Text = !linked ? "" : (_discord.IsRpcConnected, _discord.IsBridgeConnected) switch
+        if (LoadedPage(View.Menu)) MenuDiscord.Text = !DiscordActive ? "выкл" : _discord.InCall ? "в звонке" : linked ? "подключён" : "ждёт Discord";
+        if (LoadedPage(View.Discord))
         {
-            (true, true) => "Напрямую + плагин",
-            (true, false) => "Напрямую",
-            _ => "Через плагин",
-        };
+            DiscordDot.Fill = linked ? _green : (Brush)FindResource("Faint");
+            DiscordStatus.Text = !DiscordActive ? "Выключено" : linked ? "Подключён"
+                : _discord.Started ? "Ожидает Discord" : "Подключение не запущено";
+            DiscordStatusMode.Text = !linked ? "" : (_discord.IsRpcConnected, _discord.IsBridgeConnected) switch
+            {
+                (true, true) => "Напрямую + плагин",
+                (true, false) => "Напрямую",
+                _ => "Через плагин",
+            };
+        }
         RefreshDiscordMessagesPluginHint();
     }
 
@@ -432,7 +436,8 @@ public partial class MainWindow
                 "everyone" => DiscordBellMark,
                 _ => DiscordChatMark,
             };
-            MessageAvatar.Source = message.Author.Avatar;
+            if (message.Author.Avatar == null) MessageAvatar.ShowLocal(null);
+            else MessageAvatar.Source = message.Author.Avatar;
             MessageAvatar.Label = message.Author.Name;
             MessageAuthor.Text = message.Author.Name;
             MessageWhere.Text = Where(message);
@@ -529,6 +534,7 @@ public partial class MainWindow
 
     void RefreshDiscordMessagesPluginHint()
     {
+        if (!LoadedPage(View.DiscordMessages)) return;
         bool show = !_discordDemo && !_discord.IsBridgeConnected;
         DiscordMessagesPluginHint.SetVisible(show);
         double baseHeight = PillShapes[View.DiscordMessages].Height;
@@ -542,19 +548,25 @@ public partial class MainWindow
 
     void SyncDiscordSwitches(bool animate)
     {
-        DiscordEnabledSwitch.Set(Settings.DiscordEnabled, animate);
-        DiscordVoiceSwitch.Set(Settings.DiscordVoice, animate);
-        DiscordSpeakingSwitch.Set(Settings.DiscordSpeaking, animate);
-        DiscordMovesSwitch.Set(Settings.DiscordMoves, animate);
-        DiscordInGamesSwitch.Set(Settings.DiscordInGames, animate);
-        DiscordMusicBubbleSwitch.Set(Settings.DiscordMusicBubble, animate);
-        DiscordAvatarsSegments.Set(Settings.DiscordAvatars, animate);
-        DiscordDmSwitch.Set(Settings.DiscordDm, animate);
-        DiscordMentionSwitch.Set(Settings.DiscordMention, animate);
-        DiscordEveryoneSwitch.Set(Settings.DiscordEveryone, animate);
-        DiscordPreviewSwitch.Set(Settings.DiscordPreview, animate);
-        DiscordQuietSwitch.Set(Settings.DiscordQuietFocused, animate);
-        DiscordMessageTimeSegments.Set(Settings.DiscordMessageTime, animate);
+        if (LoadedPage(View.Discord)) DiscordEnabledSwitch.Set(Settings.DiscordEnabled, animate);
+        if (LoadedPage(View.DiscordVoice))
+        {
+            DiscordVoiceSwitch.Set(Settings.DiscordVoice, animate);
+            DiscordSpeakingSwitch.Set(Settings.DiscordSpeaking, animate);
+            DiscordMovesSwitch.Set(Settings.DiscordMoves, animate);
+            DiscordInGamesSwitch.Set(Settings.DiscordInGames, animate);
+            DiscordMusicBubbleSwitch.Set(Settings.DiscordMusicBubble, animate);
+            DiscordAvatarsSegments.Set(Settings.DiscordAvatars, animate);
+        }
+        if (LoadedPage(View.DiscordMessages))
+        {
+            DiscordDmSwitch.Set(Settings.DiscordDm, animate);
+            DiscordMentionSwitch.Set(Settings.DiscordMention, animate);
+            DiscordEveryoneSwitch.Set(Settings.DiscordEveryone, animate);
+            DiscordPreviewSwitch.Set(Settings.DiscordPreview, animate);
+            DiscordQuietSwitch.Set(Settings.DiscordQuietFocused, animate);
+            DiscordMessageTimeSegments.Set(Settings.DiscordMessageTime, animate);
+        }
     }
 
     void DiscordVoice_Click(object sender, RoutedEventArgs e)

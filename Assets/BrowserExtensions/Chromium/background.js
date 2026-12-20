@@ -209,10 +209,43 @@ async function connectMusic() {
     const socket = musicSocket = new WebSocket('ws://127.0.0.1:47616/music/');
     let keepAlive;
     let verified = false;
+    let downloadTimer, inspecting=false, repeat=false, lastList;
+    // Gecko can reset startTime when resuming the same download id.
+    const starts=new Map();
+    const dl=api.extension?.inIncognitoContext ? null : api.downloads;
+    const refresh=async()=>{
+      if (!dl || !musicReady || musicSocket!==socket || socket.readyState!==WebSocket.OPEN) return;
+      if(inspecting){repeat=true;return;}
+      inspecting=true;
+      clearTimeout(downloadTimer);
+      try {
+        // Gecko reports paused transfers as interrupted.
+        const items=await dl.search({state:'in_progress'});
+        if(globalThis.browser){
+          const paused=await dl.search({state:'interrupted',paused:true});
+          for(const d of paused) if(!items.some(item=>item.id===d.id)) items.push(d);
+        }
+        for(const d of items) if(!d.incognito && !starts.has(d.id) && d.startTime) starts.set(d.id,d.startTime);
+        for(const id of starts.keys()) if(!items.some(d=>d.id===id)) starts.delete(id);
+        const downloads=items.filter(d=>!d.incognito && d.filename && d.startTime).slice(0,40).map(d=>({
+          id:d.id, started:starts.get(d.id), name:d.filename.split(/[\\/]/).pop().slice(0,255),
+          received:d.bytesReceived,total:d.totalBytes,paused:d.paused
+        }));
+        const list=JSON.stringify({downloads});
+        if(socket.readyState!==WebSocket.OPEN) return;
+        if(list!==lastList) {socket.send(list);lastList=list;}
+        if(items.some(d=>!d.incognito && !d.paused)) downloadTimer=setTimeout(refresh,800);
+      } catch {} finally {inspecting=false;if(repeat){repeat=false;void refresh();}}
+    };
+    const changed=()=>{clearTimeout(downloadTimer);downloadTimer=setTimeout(refresh,100);};
     const handshake = setTimeout(() => socket.close(), 4500);
     socket.addEventListener('open', () => socket.send(nonce));
     socket.addEventListener('close', () => {
       clearInterval(keepAlive);
+      clearTimeout(downloadTimer);
+      dl?.onChanged.removeListener(changed);
+      dl?.onCreated.removeListener(changed);
+      dl?.onErased.removeListener(changed);
       clearTimeout(handshake);
       if (musicSocket === socket) {
         musicSocket = null;
@@ -236,10 +269,26 @@ async function connectMusic() {
         if (message.ready === true) {
           clearTimeout(handshake);
           musicReady = true;
+          if(dl){
+            dl.onCreated.addListener(changed);
+            dl.onChanged.addListener(changed);
+            dl.onErased.addListener(changed);
+            void refresh();
+          }
           musicRetryDelay = 1000;
           keepAlive ??= setInterval(() => {
             if (socket.readyState === WebSocket.OPEN) socket.send('ping');
           }, 20000);
+          return;
+        }
+        if(musicReady && dl && message.action==='download'){
+          const {downloadId:id,started,pause}=message;
+          if(!Number.isInteger(id) || typeof pause!=='boolean') return;
+          try {
+            const [d]=await dl.search({id});
+            if(d && !d.incognito && starts.get(id)===started && (d.state==='in_progress' || d.state==='interrupted' && d.paused) && d.paused!==pause)
+              await (pause ? dl.pause(id) : dl.resume(id));
+          } catch {} finally {void refresh();}
           return;
         }
         if (!musicReady || !/^[a-f0-9]{32}$/.test(message.id)) return;

@@ -18,7 +18,7 @@ $manifest.browser_specific_settings = @{
     }
 }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM (Join-Path $firefox 'manifest.json')
-foreach ($file in 'background.js', 'extension.js', 'player.js', 'likes.js', 'music.html', 'music.css', 'music.js') {
+foreach ($file in 'icon16.png','icon32.png','icon48.png','icon64.png','icon96.png','icon128.png','background.js', 'extension.js', 'player.js', 'likes.js', 'music.html', 'music.css', 'music.js') {
     Copy-Item (Join-Path $source $file) $firefox
     Copy-Item (Join-Path $source $file) $chromium
 }

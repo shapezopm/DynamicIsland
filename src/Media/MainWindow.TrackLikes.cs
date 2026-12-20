@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -25,6 +26,8 @@ public partial class MainWindow
     string? _likeService, _likeBlocked;
     bool _likePlaying, _likeBusy;
     bool _likeSiteChecked;
+    readonly TrackLikeFeedback _trackLikeFeedback = new();
+    double _trackLikeFeedbackUntil;
     bool _trackHeartLiked;
     bool _nativeBrowserLikes;
     bool _browserExtensionObserved;
@@ -36,6 +39,7 @@ public partial class MainWindow
     void PollTrackLikes()
     {
         double now = _clock.Elapsed.TotalSeconds;
+        if (_trackLikeFeedbackUntil > 0 && now >= _trackLikeFeedbackUntil) HideTrackLikeFeedback();
         if (_browserLikes is null && now >= _nextBridgeRetry)
             StartBrowserLikes();
         if (_browserExtensionLastSeen.HasValue)
@@ -109,11 +113,14 @@ public partial class MainWindow
         string status = showExtension ? "Подключено + расширение"
             : _browserExtensionSeen ? ConnectIntegration : InstallBrowserIntegration;
         SetIntegrationStatus("Браузер", status, showExtension ? _green : _nativeBrowserLikes ? _orange : BrushResource("Faint"));
-        BrowserMusicStatus.Text = showExtension ? "Браузер подключён" : _browserLikes is null
-            ? "Подключение недоступно" : "Ожидает подключения";
-        BrowserMusicStatusDot.Fill = showExtension ? _green : BrushResource("Faint");
-        BrowserMusicCopy.IsEnabled = _browserLikes is not null;
-        BrowserGuideCopy.IsEnabled = BrowserMusicCopy.IsEnabled;
+        if (LoadedPage(View.BrowserMusic))
+        {
+            BrowserMusicStatus.Text = showExtension ? "Браузер подключён" : _browserLikes is null
+                ? "Подключение недоступно" : "Ожидает подключения";
+            BrowserMusicStatusDot.Fill = showExtension ? _green : BrushResource("Faint");
+            BrowserMusicCopy.IsEnabled = _browserLikes is not null;
+        }
+        if (LoadedPage(View.BrowserMusicGuide)) BrowserGuideCopy.IsEnabled = _browserLikes is not null;
     }
 
     void BrowserLikes_Click(object sender, RoutedEventArgs e)
@@ -177,13 +184,16 @@ public partial class MainWindow
         BrowserGuideError.Visibility = Visibility.Collapsed;
         try
         {
-            Process.Start(new ProcessStartInfo($"https://github.com/{ReleaseRepository}/tree/main/Assets/BrowserExtensions/Chromium")
+            string local=System.IO.Path.Combine(AppContext.BaseDirectory,"BrowserExtensions","Chromium");
+            string folder=System.IO.File.Exists(System.IO.Path.Combine(local,"manifest.json")) ? local
+                : $"https://github.com/{ReleaseRepository}/tree/main/Assets/BrowserExtensions/Chromium";
+            Process.Start(new ProcessStartInfo(folder)
                 { UseShellExecute = true })?.Dispose();
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
             App.Log(ex);
-            BrowserGuideError.Text = "Не удалось открыть папку расширения на GitHub.";
+            BrowserGuideError.Text = "Не удалось открыть папку расширения.";
             BrowserGuideError.Visibility = Visibility.Visible;
         }
     }
@@ -214,6 +224,8 @@ public partial class MainWindow
         _trackLikeLookup = null;
         if (!sameTrack)
         {
+            _trackLikeFeedback.Reset(track);
+            HideTrackLikeFeedback();
             _likeTarget = null;
             _likeSiteChecked = false;
             _likeBlocked = null;
@@ -329,7 +341,6 @@ public partial class MainWindow
                 _likeService = target.Service;
                 _likeBlocked = null;
                 SoundCloudHeart.SetVisible(true);
-                SoundCloudHeart.Opacity = 1;
                 SoundCloudHeart.IsEnabled = !_likeBusy;
                 SetTrackHeart(target, animate: false);
                 if (!refreshingBrowser && !refreshingDesktop)
@@ -373,14 +384,14 @@ public partial class MainWindow
         SoundCloudHeart.SetVisible(visible);
         SoundCloudHeart.IsEnabled = visible && !_likeBusy && SourceApp.DesktopMusicService(_media.Source) == "Spotify";
         if (!visible) return;
-        DrawTrackHeart(liked: false, animate: false);
-        SoundCloudHeart.Opacity = .62;
-        SoundCloudHeart.ToolTip = _likeBlocked switch
+        DrawTrackHeart(_trackLikeFeedback.Confirmed == true, animate: false);
+        SoundCloudHeart.Opacity = _trackLikeFeedback.Confirmed.HasValue ? 1 : .62;
+        SoundCloudHeart.ToolTip = _trackLikeFeedback.Failure ?? (_likeBlocked switch
         {
             "sign-in" => $"Войди в аккаунт · {_likeService}",
             "player-control" => $"Кнопка «Нравится» пока недоступна · {_likeService}",
             _ => $"Жду подтверждения текущего трека · {_likeService}",
-        };
+        });
         AutomationProperties.SetName(SoundCloudHeart, "Понравившиеся");
         AutomationProperties.SetItemStatus(SoundCloudHeart, (string)SoundCloudHeart.ToolTip);
     }
@@ -408,10 +419,13 @@ public partial class MainWindow
         if (target is null && !pendingSpotify) return;
         _trackLikeLookup?.Cancel();
         _likeBusy = true;
+        _trackLikeFeedback.Begin(track);
+        HideTrackLikeFeedback();
         SoundCloudHeart.IsEnabled = false;
         SoundCloudHeart.ToolTip = "Обновляю понравившиеся…";
         AutomationProperties.SetItemStatus(SoundCloudHeart, (string)SoundCloudHeart.ToolTip);
         long start = Stopwatch.GetTimestamp();
+        bool? desired = null;
         try
         {
             if (spotify && target?.Browser is null && _browserLikes is { SpotifyConnected: true } spotifyBridge)
@@ -434,13 +448,18 @@ public partial class MainWindow
                     break;
                 }
             }
-            if (target is null) return;
-            bool? desired = !target.Liked;
+            if (target is null)
+            {
+                ReportUnconfirmedLike(track, desired);
+                return;
+            }
+            _trackLikeFeedback.Observe(track, target.Liked);
+            desired = !target.Liked;
             LikeTarget? result = null;
             if (target.Browser is { } tab && _browserLikes is { } bridge)
             {
                 var response = await bridge.ReadAsync(track, _media.IsPlaying, tab, desired, CancellationToken.None);
-                if (response?.Liked is not null) result = target with { Liked = response.Liked, Browser = response };
+                if (response is { Liked: not null, Blocked: null }) result = target with { Liked = response.Liked, Browser = response };
             }
             else if (target.Desktop is { } desktop)
             {
@@ -461,21 +480,22 @@ public partial class MainWindow
                 }
             }
 
-            App.Log($"{target.Service} track like: {(result is null ? "unconfirmed" : "confirmed")} in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
             if (!track.SameIdentity(_media.Snapshot)) return;
-            if (result is not null)
+            TrackLikeCompletion completion = _trackLikeFeedback.Complete(track, desired, result?.Liked);
+            if (completion == TrackLikeCompletion.Stale) return;
+            App.Log($"{target.Service} track like: {(completion == TrackLikeCompletion.Confirmed ? "confirmed" : "unconfirmed")} in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
+            if (completion == TrackLikeCompletion.Confirmed && result is not null)
             {
                 _likeTarget = result;
                 SetTrackHeart(result, animate: result.Liked != target.Liked);
             }
-            else
-            {
-                _likeTarget = null;
-                _likeBlocked = null;
-                ShowPendingHeart();
-            }
+            else PresentUnconfirmedLike();
         }
-        catch (Exception ex) { App.Log(ex); }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            ReportUnconfirmedLike(track, desired);
+        }
         finally
         {
             _likeBusy = false;
@@ -486,18 +506,46 @@ public partial class MainWindow
         }
     }
 
+    void ReportUnconfirmedLike(TrackSnapshot track, bool? desired)
+    {
+        if (track.SameIdentity(_media.Snapshot)
+            && _trackLikeFeedback.Complete(track, desired, null) == TrackLikeCompletion.Unconfirmed)
+            PresentUnconfirmedLike();
+    }
+
+    void PresentUnconfirmedLike()
+    {
+        _likeTarget = null;
+        _likeBlocked = null;
+        ShowPendingHeart();
+        TrackHeartFeedback.Text = _trackLikeFeedback.Failure;
+        TrackHeartFeedback.SetVisible(true);
+        _trackLikeFeedbackUntil = _clock.Elapsed.TotalSeconds + 4;
+        FrameworkElementAutomationPeer.FromElement(TrackHeartFeedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    void HideTrackLikeFeedback()
+    {
+        if (_trackLikeFeedbackUntil == 0) return;
+        _trackLikeFeedbackUntil = 0;
+        TrackHeartFeedback.SetVisible(false);
+        TrackHeartFeedback.Text = "";
+    }
+
     void SetTrackHeart(LikeTarget target, bool animate)
     {
-        DrawTrackHeart(target.Liked == true, animate);
+        if (_likeSnapshot is { } track) _trackLikeFeedback.Observe(track, target.Liked);
+        DrawTrackHeart(_trackLikeFeedback.Confirmed == true, animate);
+        SoundCloudHeart.Opacity = _trackLikeFeedback.Confirmed.HasValue ? 1 : .62;
         string label = target.Liked switch
         {
             true => $"Убрать из понравившихся · {target.Service}",
             false => $"Добавить в понравившиеся · {target.Service}",
             null => $"Переключить «Понравившиеся» · {target.Service}",
         };
-        SoundCloudHeart.ToolTip = label;
+        SoundCloudHeart.ToolTip = _trackLikeFeedback.Failure ?? label;
         AutomationProperties.SetName(SoundCloudHeart, label);
-        AutomationProperties.SetItemStatus(SoundCloudHeart, "");
+        AutomationProperties.SetItemStatus(SoundCloudHeart, _trackLikeFeedback.Failure ?? "");
     }
 
     void DrawTrackHeart(bool liked, bool animate)

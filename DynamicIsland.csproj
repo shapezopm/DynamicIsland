@@ -11,21 +11,28 @@
     <AssemblyName>DynamicIsland</AssemblyName>
     <RootNamespace>DynamicIsland</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.34.0</Version>
+    <Version>1.35.0</Version>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''">shapezopm/DynamicIsland</UpdateRepository>
     <PublishReadyToRun>false</PublishReadyToRun>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
     <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
-    <DefaultItemExcludes>$(DefaultItemExcludes);out/**;publish/**;backups/**;TestResults/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);GlassLab/**;out/**;publish/**;backups/**;TestResults/**</DefaultItemExcludes>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(UpdateRepository)' != '' and '$(PublishSingleFile)' == 'true'">
+  <ItemGroup Condition="'$(IslandComparison)' == 'true'">
+    <RuntimeHostConfigurationOption Include="DynamicIsland.Comparison" Value="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IslandComparison)' != 'true' and '$(UpdateRepository)' != '' and '$(PublishSingleFile)' == 'true'">
     <AssemblyMetadata Include="UpdateRepository" Value="$(UpdateRepository)" />
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Gadgets\*.png" />
+    <EmbeddedResource Include="Gadgets\*.png" LogicalName="Gadgets/%(Filename)%(Extension)" />
     <EmbeddedResource Include="src\Api\Updates\Notes\*.txt" LogicalName="UpdateNotes/%(Filename)%(Extension)" />
     <Resource Include="Assets\Discord\*.png" />
     <Resource Include="Assets\Integrations\YandexMusic.png" />
@@ -33,10 +40,17 @@
     <EmbeddedResource Include="src\Discord\DynamicIslandDiscordBridge.plugin.js" LogicalName="DiscordPlugins/DynamicIslandDiscordBridge.plugin.js" />
     <None Update="scripts\vencord-setup\README.md" TargetPath="Vencord-README.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
-    <Resource Include="Fonts\*.otf;Fonts\*.ttf" />
+    <!-- Use real font files in the SDK extraction directory. Repeated pack:// reads
+         leave an open stream in ResourcePart for every WPF font lookup. -->
+    <None Update="Fonts\*.otf;Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />
+    <None Update="Assets\BrowserExtensions\Chromium\*" CopyToPublishDirectory="PreserveNewest"
+          TargetPath="BrowserExtensions\Chromium\%(Filename)%(Extension)" ExcludeFromSingleFile="true" />
     <EmbeddedResource Include="Assets\BrowserExtensions\Chromium\*"
           LogicalName="MusicBrowser/%(Filename)%(Extension)" />
     <None Update="Fonts\Unbounded-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <EmbeddedResource Include="GlassLab/map*.bin" LogicalName="%(Filename)" />
     <Compile Remove="tests\**\*.cs" />
     <EmbeddedResource Remove="tests\**\*" />
     <None Remove="tests\**\*" />
@@ -49,5 +63,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
   </ItemGroup>
 
+  <Target Name="PublishGlassLab" AfterTargets="Publish">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\GlassLab\GlassLab.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir)GlassLab&quot; -p:NuGetAudit=false" />
+  </Target>
 </Project>
-

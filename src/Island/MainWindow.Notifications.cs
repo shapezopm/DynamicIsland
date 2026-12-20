@@ -21,6 +21,9 @@ public partial class MainWindow
     void EnqueueNotification(View view, double seconds, Action present, string key,
         Func<bool>? isRelevant = null, bool force = false)
     {
+        if (!force && Settings.GameMode) return;
+        if (!force && view is View.Notice or View.Message &&
+            (!Settings.Alerts || (MovedAway(Role.Notices) && !_screens.Any(s=>s.Kind==Role.Notices)))) return;
         // A track preview belongs to the compact island at the moment the track changes.
         if (!force && view == View.Toast && _panel != Panel.None) return;
 
@@ -66,8 +69,22 @@ public partial class MainWindow
 
     bool TryShowNextNotification()
     {
-        if (_notifications.Count == 0 || _transientView is not null || _forcedView is not null
-            || _hiddenByFullscreen || _sentAway || _ringing || _pickingArea) return false;
+        if (_noticeEnd > _clock.ElapsedMilliseconds && MovedAway(Role.Notices)) return false;
+        if (Settings.GameMode || _notifications.Count == 0 || _transientView is not null || _forcedView is not null
+            || _sentAway || _ringing || _pickingArea) return false;
+        if (MovedAway(Role.Notices) && _screens.Any(s => s.Kind == Role.Notices && !_blockedDisplay.Contains(s.Display.Center)))
+        {
+            _notifications.RemoveAll(n => n.ExpiresAt <= _clock.Elapsed || n.IsRelevant?.Invoke() == false);
+            int remote = _notifications.FindIndex(n => n.View is View.Notice or View.Message);
+            if (remote >= 0)
+            {
+                var item = _notifications[remote];
+                _notifications.RemoveAt(remote);
+                PresentNotification(item);
+                return true;
+            }
+        }
+        if (_hiddenByFullscreen) return false;
         if (_panel != Panel.None && _panel != Panel.Player) return false;
         if (NoticeView.Visibility == Visibility.Visible || ToastView.Visibility == Visibility.Visible
             || MessageView.Visibility == Visibility.Visible) return false;
@@ -89,6 +106,11 @@ public partial class MainWindow
         _activeNotification = item;
         bool sameView = _view == item.View;
         item.Present();
+        if (!force && item.View is View.Notice or View.Message && RouteNotice(item.View,item.Seconds))
+        {
+            ClearActiveNotification();
+            return;
+        }
         ShowTransient(item.View, item.Seconds, force);
         if (sameView) FadeIn(_views[item.View]);
     }

@@ -11,7 +11,7 @@ internal sealed class ShelfCaptureStore
     internal const int MaxTextChars = 100_000;
     internal const long MaxImagePixels = 32_000_000;
     const string CaptureTimestamp = "yyyy-MM-dd HH-mm-ss-fff";
-    internal static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "ShelfCaptures");
+    internal static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppProfile.Name, "ShelfCaptures");
     readonly string _directory;
     readonly SemaphoreSlim _gate = new(1, 1);
 

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -31,28 +31,35 @@ public partial class MainWindow
     ShelfTile? _pressedTile;
     Point _tilePressPoint;
 
-    double ShelfOverflow => Math.Max(_shelf.Items.Sum(item => ShelfTile.WidthFor(item) + TileGap) - TileGap
+    double ShelfOverflow => Math.Max(_tiles.Values.Where(t=>t.Visibility==Visibility.Visible).Sum(t => ShelfTile.WidthFor(t.Item) + TileGap) - TileGap
         - (ShelfView.Width - ShelfStrip.Margin.Left - ShelfStrip.Margin.Right), 0);
 
     void SyncShelf()
     {
-        foreach ((Shelf.Item item, ShelfTile tile) in _tiles.ToList())
+        CancelClear();
+        if (LoadedPage(View.Shelf))
         {
-            if (_shelf.Items.Contains(item)) continue;
-            _tiles.Remove(item);
-            AnimateTileOut(tile);
-        }
-        foreach (Shelf.Item item in _shelf.Items)
-        {
-            if (!_tiles.ContainsKey(item)) AddTile(item);
+            var retained = _shelf.Items.ToHashSet();
+            foreach ((Shelf.Item item, ShelfTile tile) in _tiles.ToList())
+            {
+                if (retained.Contains(item)) continue;
+                _tiles.Remove(item);
+                AnimateTileOut(tile);
+            }
+            foreach (Shelf.Item item in _shelf.Items)
+            {
+                if (!_tiles.ContainsKey(item)) AddTile(item);
+            }
         }
 
         int count = _shelf.Items.Count;
         if (count > _shownShelfCount) ShowShelfBubble();
-        BubbleShelfText.RollDown = MenuShelf.RollDown = count < _shownShelfCount;
+        BubbleShelfText.RollDown = count < _shownShelfCount;
+        if (LoadedPage(View.Menu)) MenuShelf.RollDown = BubbleShelfText.RollDown;
         _shownShelfCount = count;
         if (count > 0) BubbleShelfText.Text = count.ToString();
-        MenuShelf.Text = count > 0 ? count.ToString() : "";
+        if (LoadedPage(View.Menu)) MenuShelf.Text = count > 0 ? count.ToString() : "";
+        if (!LoadedPage(View.Shelf)) { UpdateTargets(); return; }
         ShelfClear.SetVisible(count > 0);
         SyncShelfHint();
         ScrollShelf(0);
@@ -76,10 +83,11 @@ public partial class MainWindow
     void AddTile(Shelf.Item item)
     {
         var tile = new ShelfTile(item) { Margin = new Thickness(0, 0, TileGap, 0) };
+        tile.ToolTip = $"{tile.ToolTip}\nCtrl + клик — взять без удержания\nКлик — положить · Esc или ПКМ — отменить";
         tile.MouseLeftButtonDown += Tile_MouseLeftButtonDown;
         tile.MouseMove += Tile_MouseMove;
         tile.MouseLeftButtonUp += Tile_MouseLeftButtonUp;
-        tile.Removed += removed => _shelf.Remove(removed.Item);
+        tile.Removed += removed => { _shelf.Remove(removed.Item); };
         _tiles[item] = tile;
         ShelfTiles.Children.Add(tile);
         if (ShelfView.IsVisible) AnimateTileIn(tile);
@@ -87,7 +95,7 @@ public partial class MainWindow
 
     void OnShelfPictureLoaded(Shelf.Item item)
     {
-        if (_tiles.TryGetValue(item, out ShelfTile? tile)) tile.ShowPicture();
+        if (_tiles.TryGetValue(item, out ShelfTile? tile)) { tile.ShowPicture(); }
     }
 
     static void AnimateTileIn(ShelfTile tile)
@@ -160,6 +168,7 @@ public partial class MainWindow
 
     void ApplyShelfScroll()
     {
+        if (!LoadedPage(View.Shelf) || !ShelfView.IsVisible) return;
         double scrolled = _shelfScroll.Value;
         ShelfMove.X = -scrolled;
         ShelfEdgeLeft.Color = EdgeFade(scrolled);
@@ -173,11 +182,41 @@ public partial class MainWindow
         ShowPanel(Panel.Shelf);
     }
 
-    void ShelfClear_Click(object sender, RoutedEventArgs e) => _shelf.Clear();
+    DelayedAction? _clearReset;
+    bool _confirmClear;
+
+    void CancelClear()
+    {
+        if (!_confirmClear) return;
+        _clearReset?.Cancel();
+        _confirmClear = false;
+        ShelfClearLabel.Text = "Очистить";
+        ShelfClearLabel.Foreground = _dim;
+    }
+
+    void ShelfClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (_confirmClear)
+        {
+            CancelClear();
+            _shelf.Clear();
+            return;
+        }
+        _confirmClear = true;
+        ShelfClearLabel.Text = "Точно?";
+        ShelfClearLabel.Foreground = _red;
+        (_clearReset ??= new DelayedAction(CancelClear)).Start(TimeSpan.FromSeconds(3));
+    }
 
     void Tile_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        // OLE waits for a physical button at entry. Ignore the first release in sticky mode.
+        if (Native.IsCtrlDown)
+        {
+            if (Native.Down(1)) DragOut((ShelfTile)sender,true);
+            return;
+        }
         _pressedTile = (ShelfTile)sender;
         _tilePressPoint = e.GetPosition(this);
         _pressedTile.CaptureMouse();
@@ -224,8 +263,22 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    void DragOut(ShelfTile tile)
+    void DragOut(ShelfTile tile, bool sticky = false)
     {
+        if (_draggingOut || !Shelf.Exists(tile.Item.Path)) return;
+        var hint = new CarryHint(tile.Item.Picture);
+        string caption = (sticky ? "Esc · " : "") + tile.Item.Name;
+        void Follow(object sender, GiveFeedbackEventArgs args) => hint.Follow(Native.CursorPosition, caption);
+        var gesture = new ShelfCarryGesture(true);
+        Point origin = Native.CursorPosition;
+        void Query(object sender, QueryContinueDragEventArgs args)
+        {
+            if (!sticky) return;
+            args.Handled = true;
+            args.Action = gesture.Query(args.KeyStates,args.EscapePressed,(Native.CursorPosition-origin).Length);
+        }
+        tile.PreviewQueryContinueDrag += Query;
+        tile.PreviewGiveFeedback += Follow;
         var data = new DataObject(DataFormats.FileDrop, new[] { tile.Item.Path });
         tile.BeginAnimation(OpacityProperty, new DoubleAnimation(CarriedOpacity, Ms(120)));
         DragDropEffects done;
@@ -236,9 +289,15 @@ public partial class MainWindow
             App.Log(ex);
             done = DragDropEffects.None;
         }
-        finally { _draggingOut = false; }
+        finally
+        {
+            tile.PreviewQueryContinueDrag -= Query;
+            tile.PreviewGiveFeedback -= Follow;
+            _draggingOut = false;
+            hint.Close();
+        }
 
-        if (done != DragDropEffects.None) _shelf.Remove(tile.Item);
+        if ((done & (DragDropEffects.Copy | DragDropEffects.Link)) != 0) { _shelf.Remove(tile.Item); }
         else tile.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Ms(200)));
         ResyncPointer(CollapseDelay);
     }

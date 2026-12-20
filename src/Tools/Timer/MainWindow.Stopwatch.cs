@@ -142,6 +142,7 @@ public partial class MainWindow
         SyncMenuClockActivities();
         StopwatchCompactText.Opacity = BubbleStopwatchText.Opacity = running ? 1 : PausedOpacity;
         TimeSpan elapsed = _clockStopwatch.Elapsed;
+        if (!LoadedPage(View.ClockStopwatch)) return;
         ClockStopwatchText.Text = FormatClockStopwatch(elapsed);
         if (running && _view == View.ClockStopwatch) _clockStopwatchLoop.Start();
         else _clockStopwatchLoop.Stop();

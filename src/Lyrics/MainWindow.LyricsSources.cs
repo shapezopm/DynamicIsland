@@ -41,37 +41,41 @@ public partial class MainWindow
         LyricsCandidate[] candidates = _lyrics.Candidates;
         bool spotify = result.Candidate?.ProviderId == SourceApp.SpotifyLyricsProvider;
         LyricsSourceRows.Children.Clear();
-        if (track is not null)
+        bool hidden = _lyrics.IsOff && track is not null;
+        LyricsSourceVisibility.Content = hidden ? "Вернуть текст" : "Скрыть текст";
+        LyricsSourceVisibility.ToolTip = hidden ? "Снова показывать текст этого трека" : "Убрать текст только для этого трека";
+        LyricsSourceVisibility.IsEnabled = track is not null && (hidden || result.Candidate is not null || _lyrics.IsSearchingSources);
+        LyricsSourceVisibilityState.Text = hidden ? "Текст скрыт для этого трека" : "Текст этого трека";
+        if (track is not null && !hidden)
         {
             bool automatic = !_lyrics.HasManualSelection && !_lyrics.IsOff;
-            bool sourceMarked = spotify || candidates.Any(candidate => SameLyricsSource(candidate, result.Candidate));
-            AddSourceRow("Автоматически", automatic && !sourceMarked, true,
+            AddSourceRow("Автоматически", automatic, true,
                 async () =>
                 {
-                    if (!_lyrics.HasManualSelection && !_lyrics.IsOff)
-                    {
-                        _lyrics.TurnOff(track);
-                        RefreshLyricsSourcePanel();
-                        return;
-                    }
+                    if (!_lyrics.HasManualSelection || !track.SameIdentity(CurrentLyricsResult().Track)) return;
                     await _lyrics.UseAutomaticAsync(track);
-                }, automatic && sourceMarked ? "Автовыбор включён" : "Лучший доступный текст");
+                }, "Выбирать лучший доступный вариант");
             foreach (LyricsCandidate candidate in candidates)
+            {
+                bool current = SameLyricsSource(candidate, result.Candidate);
+                string credit = candidate.Artist + " — " + candidate.Title;
                 AddSourceRow(candidate.ProviderId + " · " + (LyricsMatcher.Manual(lookup ?? track, candidate).Status
                     is LyricsStatus.Synced or LyricsStatus.AwaitingVerification ? "по строкам" : "обычный текст"),
-                    SameLyricsSource(candidate, result.Candidate), LyricsSearchPreferences.ValidCandidate(candidate),
-                    () => { _lyrics.SelectCandidate(track, candidate); }, candidate.Artist + " — " + candidate.Title);
+                    !automatic && current, LyricsSearchPreferences.ValidCandidate(candidate),
+                    () => { _lyrics.SelectCandidate(track, candidate); },
+                    automatic && current ? "Сейчас · " + credit : credit);
+            }
             if (spotify)
-                AddSourceRow(SourceApp.SpotifyLyricsProvider + " · обычный текст", true, false,
-                    () => { }, "Резервный текст из открытой панели Spotify");
+                AddSourceRow(SourceApp.SpotifyLyricsProvider + " · обычный текст", !automatic, false,
+                    () => { }, "Сейчас · текст из открытой панели Spotify");
         }
-        if (candidates.Length == 0 && !spotify)
+        if (hidden || candidates.Length == 0 && !spotify)
             LyricsSourceRows.Children.Add(new Border
             {
                 Margin = new(3, 3, 3, 3), Padding = new(9, 6, 9, 6),
                 Child = new TextBlock
                 {
-                    Text = _lyrics.IsSearchingSources ? "Поиск продолжается…" : result.Status == LyricsStatus.RateLimited
+                    Text = hidden ? "Для остальных треков поиск работает как прежде." : _lyrics.IsSearchingSources ? "Поиск продолжается…" : result.Status == LyricsStatus.RateLimited
                         ? "Источник ограничил запросы. Повторим позже" : result.Status == LyricsStatus.ProviderError
                         ? "Источник временно недоступен" : track is not null && SourceApp.DesktopMusicService(track.SourceApp) == "Spotify"
                         ? "Если текст есть в Spotify, откройте его кнопкой «Текст» в приложении." : "Подходящих вариантов пока нет",
@@ -85,7 +89,7 @@ public partial class MainWindow
         LyricsSourceEditText.Visibility = LyricsPresentation.TextForResult(result).Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
         LyricsSourceRows.Measure(new Size(330, double.PositiveInfinity));
-        double height = 172 + Math.Clamp(Math.Ceiling(LyricsSourceRows.DesiredSize.Height), 44, MaxVisibleSourceRowsHeight);
+        double height = 210 + Math.Clamp(Math.Ceiling(LyricsSourceRows.DesiredSize.Height), 44, MaxVisibleSourceRowsHeight);
         if (LyricsSourcesView.Height != height)
         {
             LyricsSourcesView.Height = height;
@@ -128,6 +132,14 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(row, selected ? label + ", выбрано" : label);
         row.Click += (_, e) => { e.Handled = true; action(); };
         LyricsSourceRows.Children.Add(row);
+    }
+
+    async void LyricsVisibility_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (CurrentLyricsResult().Track is not { } track) return;
+        if (_lyrics.IsOff) await _lyrics.ShowTrackLyricsAsync(track);
+        else _lyrics.TurnOff(track);
     }
 
     void LyricsSourcesBack_Click(object sender, RoutedEventArgs e)

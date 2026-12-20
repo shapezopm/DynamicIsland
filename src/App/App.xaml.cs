@@ -8,7 +8,7 @@ namespace DynamicIsland;
 public partial class App : Application
 {
     const string InstanceName = "DynamicIsland.SingleInstance";
-    const string LogFileName = "DynamicIsland.log";
+    static readonly string LogFileName = AppProfile.Name + ".log";
     const long LogLimitBytes = 2 * 1024 * 1024;
     static readonly TimeSpan PredecessorExitTimeout = TimeSpan.FromSeconds(10);
     static readonly object LogLock = new();
@@ -58,7 +58,42 @@ public partial class App : Application
         new MainWindow().Show();
     }
 
-    public static void Log(Exception ex) => Write(ex.ToString());
+    const string RecoveryFlag = "--render-recovery";
+    internal static readonly bool RenderRecovery = Environment.GetCommandLineArgs().Contains(RecoveryFlag);
+    static int _recovering;
+
+    internal static bool IsRenderFailure(Exception? error)
+    {
+        for (; error != null; error = error.InnerException)
+            if (error.HResult == unchecked((int)0x88980406)) return true;
+        return false;
+    }
+
+    public static void Log(Exception ex)
+    {
+        if (!IsRenderFailure(ex) || Current is not App)
+        {
+            Write(ex.ToString());
+            return;
+        }
+        // A dead WPF composition channel cannot be repaired by swallowing its
+        // exception. Restart once, letting the new instance wait for our mutex.
+        if (Interlocked.Exchange(ref _recovering, 1) != 0) return;
+        Write(ex.ToString());
+        try
+        {
+            if (!RenderRecovery && Environment.ProcessPath is string exe &&
+                string.Equals(Path.GetFileName(exe), "DynamicIsland.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                Write("WPF render failure, restarting with a fixed window.");
+                using var replacement = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    exe, Updater.RestartedFlag + " " + RecoveryFlag) { UseShellExecute = false });
+            }
+            else Write("Render recovery unavailable or already attempted.");
+        }
+        catch (Exception failure) { Write(failure.ToString()); }
+        finally { Environment.Exit(1); }
+    }
 
     public static void Log(string text) => Write(text);
 

@@ -39,7 +39,7 @@ sealed class BackdropPreview : FrameworkElement
         IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) _loop.Start();
+            if (IsVisible && (Kind != Backdrop.Aurora || Name != "Aurora") && SystemParameters.ClientAreaAnimation) _loop.Start();
             else _loop.Stop();
         };
     }
@@ -50,6 +50,18 @@ sealed class BackdropPreview : FrameworkElement
     {
         _colors = colors;
         _glows = [.. GlowCenters.Select((_, patch) => new RadialGradientBrush(colors[patch % colors.Count], colors[patch % colors.Count].WithAlpha(0)))];
+        InvalidateVisual();
+    }
+
+    double _level;
+    internal void Pulse(double dt,double level,bool playing)
+    {
+        if (!playing || !SystemParameters.ClientAreaAnimation) return;
+        // Use the equalizer clock, with no second frame limiter or jumps after a pause.
+        dt = Math.Clamp(dt,0,.05);
+        _time += dt;
+        double target = Math.Clamp(level,0,1);
+        _level += (target-_level)*(1-Math.Exp(-dt/(target>_level?.11:.23)));
         InvalidateVisual();
     }
 
@@ -73,6 +85,24 @@ sealed class BackdropPreview : FrameworkElement
         if (w <= 0 || h <= 0) return;
 
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), Rounding, Rounding));
+        if (Kind == Backdrop.Aurora && _glows.Length >= 3)
+        {
+            int count = w > 100 ? 48 : 12;
+            DrawStars(dc,w,h*.78);
+            for (int band=0;band<3;band++)
+            {
+                dc.PushOpacity((.58-.13*band)*(1+.3*_level));
+                for (int j=0;j<count;j++)
+                {
+                    double u = (j+.5)/count;
+                    double wave = Math.Sin(u*7+_time*1.6+band*.6)*.08 + Math.Sin(u*13-_time*2)*.025;
+                    double y = h*(.82+band*.055+wave*(1+.48*_level));
+                    double size = (1.05+.23*Math.Sin(6*u-2.4*_time)+.15*_level)*(w>100 ? 1.65 : 1);
+                    dc.DrawEllipse(_glows[band],null,new Point(w*u,y),size,size);
+                }
+                dc.Pop();
+            }
+        }
         if (Kind == Backdrop.Glow) DrawGlow(dc, w, h);
         if (Kind.HasFlag(Backdrop.Stars)) DrawStars(dc, w, h - (Kind.HasFlag(Backdrop.Matrix) ? SkyOverMatrix : 0));
         if (Kind.HasFlag(Backdrop.Matrix)) DrawMatrix(dc, w, h);

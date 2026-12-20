@@ -69,6 +69,7 @@ public partial class MainWindow
         if (!timer) _menuTimerActivated = 0;
         if (!alarm) _menuAlarmActivated = 0;
         if (!stopwatch) _menuStopwatchActivated = 0;
+        if (!LoadedPage(View.Menu)) return;
         long first = Math.Min(_menuTimerActivated == 0 ? long.MaxValue : _menuTimerActivated,
             Math.Min(_menuAlarmActivated == 0 ? long.MaxValue : _menuAlarmActivated,
                 _menuStopwatchActivated == 0 ? long.MaxValue : _menuStopwatchActivated));
@@ -81,7 +82,7 @@ public partial class MainWindow
     }
 
     View CompactClockView() => !Settings.ClockActivitiesInline ? View.Idle
-        : _countdown.IsActive ? View.Timer
+        : _countdown.IsActive && !MovedAway(Role.Timer) ? View.Timer
         : ClockStopwatchInIsland ? View.StopwatchCompact
         : _nextClockAlarm is not null ? View.AlarmCompact : View.Idle;
 
@@ -97,7 +98,8 @@ public partial class MainWindow
     {
         string text = _nextClockAlarm?.Due is { } due ? FormatClockAlarm(TimeOnly.FromDateTime(due.LocalDateTime)) : "";
         bool widthChanged = BubbleAlarmText.Text.Length != text.Length;
-        AlarmCompactText.Text = BubbleAlarmText.Text = MenuAlarm.Text = text;
+        AlarmCompactText.Text = BubbleAlarmText.Text = text;
+        if (LoadedPage(View.Menu)) MenuAlarm.Text = BubbleAlarmText.Text;
         SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline && _shapeLoop is not null) UpdateTargets();
     }
@@ -111,7 +113,8 @@ public partial class MainWindow
         string text = elapsed.TotalHours >= 100 ? "99ч+" : elapsed.TotalHours >= 1 ? $"{(long)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
             : $"{elapsed.Minutes:00}:{elapsed.Seconds:00}";
         bool widthChanged = BubbleStopwatchText.Text.Length != text.Length;
-        StopwatchCompactText.Text = BubbleStopwatchText.Text = MenuStopwatch.Text = text;
+        StopwatchCompactText.Text = BubbleStopwatchText.Text = text;
+        if (LoadedPage(View.Menu)) MenuStopwatch.Text = BubbleStopwatchText.Text;
         SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline && _shapeLoop is not null) UpdateTargets();
     }

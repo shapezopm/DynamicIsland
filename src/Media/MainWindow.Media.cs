@@ -45,10 +45,11 @@ public partial class MainWindow
 
     Color AccentColor => Settings.Accent ?? _media.Accent;
 
-    bool IsEqVisible => MediaSpots.ContainsKey(_view);
+    bool IsEqVisible => !Settings.GameMode && MediaSpots.ContainsKey(_view) && !ShowingActivityRing && !_atEdge;
 
     void OnMediaChanged()
     {
+        if (!_seekLoop.Running) WakeSeek();
         RefreshIntegrationPlayback();
         if (HoldingCallTrack)
         {
@@ -163,9 +164,11 @@ public partial class MainWindow
         _accentBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(AccentColor, time));
         Color[] palette = Settings.Accent is { } own ? CoverPalette.Around(own) : _media.Palette;
         Glow.Tint(palette, time);
+        Aurora.Tint(palette);
+        Body.Refract(AccentColor);
         PlayerMatrix.Tint(palette, time);
         PlayerLyricWait.Tint(palette, time);
-        foreach (RadioButton tile in BackdropStrip.Children) ((BackdropPreview)tile.Content).Tint(palette);
+        if (LoadedPage(View.Look)) foreach (RadioButton tile in BackdropStrip.Children) ((BackdropPreview)tile.Content).Tint(palette);
         SyncSeekAccent();
         SyncCompactTrackAccent();
         PublishWeather();
@@ -176,14 +179,17 @@ public partial class MainWindow
     {
         Color color = Settings.SeekAccent ?? _media.Accent;
         SoundCloudHeartFill.Color = color;
-        SeekGlowPreview.Tint(color);
-        SeekReliefPreview.Tint(color);
+        if (LoadedPage(View.Look))
+        {
+            SeekGlowPreview.Tint(color);
+            SeekReliefPreview.Tint(color);
+        }
         bool colorChanged = LyricFxPaint.Outline != color;
         LyricFxPaint.Outline = color;
         LyricA.SetAccent(color);
         LyricB.SetAccent(color);
-        if (colorChanged && _playerIndex >= 0 && _playerIndex < _playerRows.Length)
-            _playerRows[_playerIndex].Row.InvalidateVisual();
+        if (colorChanged && _playerRows.TryGetValue(_playerIndex, out var currentLine))
+            currentLine.Row.InvalidateVisual();
         SeekWave.Tint = color;
         SeekTrackShape.Tint(color);
         SeekPlain.Accent = SeekLines.Accent = new SolidColorBrush(color);
@@ -192,15 +198,18 @@ public partial class MainWindow
     void SyncBackdrop()
     {
         Backdrop backdrop = Settings.Backdrop;
-        Glow.SetVisible(backdrop == Backdrop.Glow);
-        PlayerMatrix.SetVisible(backdrop.HasFlag(Backdrop.Matrix));
-        PlayerStars.SetVisible(backdrop.HasFlag(Backdrop.Stars));
+        Glow.SetVisible(!Settings.GameMode && backdrop == Backdrop.Glow);
+        Aurora.SetVisible(!Settings.GameMode && backdrop == Backdrop.Aurora);
+        PlayerMatrix.SetVisible(!Settings.GameMode && backdrop.HasFlag(Backdrop.Matrix));
+        PlayerStars.SetVisible(!Settings.GameMode && backdrop.HasFlag(Backdrop.Stars));
         PlayerStars.AboveMatrix = backdrop.HasFlag(Backdrop.Matrix);
     }
 
     void SyncEq()
     {
-        _spectrum.Active = IsEqVisible && _media.IsPlaying;
+        _spectrum.Active = IsEqVisible && _media.IsPlaying && !Settings.Economy;
+        Eq.SetVisible(!Settings.GameMode && !ShowingActivityRing);
+        if (Settings.GameMode) _eqLoop.Stop();
         if (IsEqVisible) _eqLoop.Start();
     }
 
@@ -208,7 +217,7 @@ public partial class MainWindow
     {
         double now = _clock.Elapsed.TotalSeconds;
         bool playing = _media.IsPlaying;
-        float[]? bands = _spectrum.Read(_bands) ? _bands : null;
+        float[]? bands = !Settings.Economy && _spectrum.Read(_bands) ? _bands : null;
         float peak = bands == null ? _audio.Peak() : -1;
         double level = bands == null ? peak < 0 ? PeakFallback : peak : 0;
 
@@ -226,6 +235,12 @@ public partial class MainWindow
         double backdropDt = _backdropElapsed;
         _backdropElapsed = 0;
         Backdrop backdrop = Settings.Backdrop;
+        if (backdrop == Backdrop.Aurora)
+        {
+            _backdropLevels.Follow(bands,Eq,playing,backdropDt);
+            Aurora.Pulse(backdropDt,_backdropLevels.Average(5),playing);
+            return IsEqVisible && (playing || moving);
+        }
         if (backdrop != Backdrop.Glow) _backdropLevels.Follow(bands, Eq, playing, backdropDt);
         moving |= backdrop == Backdrop.Glow ? Glow.Tick(Eq, now, backdropDt) : AdvanceBackdrop(backdrop, playing, now, backdropDt);
         return IsEqVisible && (playing || moving);
@@ -289,6 +304,10 @@ public partial class MainWindow
         Eq.Height = eqH;
         Eq.Open = _barsOpen.Value;
         EqMove.X = pill.Right - _barsRight.Value - eqW;
+        Eq.SetVisible(!Settings.GameMode && !ShowingActivityRing);
+        ActivityHit.SetVisible(ShowingActivityRing);
+        ActivityMove.X = EqMove.X - 4;
+        ActivityMove.Y = _barsCenterY.Value - 14;
         EqMove.Y = _barsCenterY.Value - eqH / 2;
     }
 

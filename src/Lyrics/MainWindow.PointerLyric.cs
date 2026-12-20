@@ -16,7 +16,6 @@ public partial class MainWindow
         Settings.PointerLyric = picked != PointerLyricOff;
         if (Settings.PointerLyric) Settings.PointerLyricShape = (PointerLyricShape)(picked - FirstPointerLyricShape);
         UpdateSwitches(true);
-        _pointerLyric?.Reshape();
         UpdatePointerLyric();
     }
 
@@ -78,7 +77,7 @@ public partial class MainWindow
 
     (string Text, double Sung, double Seconds) PointerLyricLine()
     {
-        if (!Settings.PointerLyric || !Settings.Lyrics || !_media.HasTrack || !_media.IsPlaying || _hiddenByFullscreen) return ("", 0, 0);
+        if (Settings.GameMode || !Settings.PointerLyric || !Settings.Lyrics || !_media.HasTrack || !_media.IsPlaying || _hiddenByFullscreen) return ("", 0, 0);
         LyricsResult result = CurrentLyricsResult();
         if (result.Status != LyricsStatus.Synced) return ("", 0, 0);
         double duration = result.Candidate?.Duration ?? 0;

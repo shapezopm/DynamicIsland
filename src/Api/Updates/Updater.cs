@@ -107,6 +107,35 @@ sealed class Updater
 
     public Version? LatestVersion { get; private set; }
 
+    Version? _notesVersion;
+    string _notes = "";
+
+    internal string NotesFor(Version version) =>
+        version == _notesVersion && _notes.Length > 0 ? _notes : ReleaseNotes.Read(version);
+
+    async Task FetchNotesAsync(Version version, string fallback)
+    {
+        string notes = fallback;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            var url = $"https://raw.githubusercontent.com/{Repository}/v{version}/src/Api/Updates/Notes/{version}.txt";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Accept.ParseAdd("text/plain");
+            using var response = await Http.SendAsync(request, timeout.Token);
+            if (response.IsSuccessStatusCode)
+            {
+                string text = ReleaseNotes.Plain(await response.Content.ReadAsStringAsync(timeout.Token));
+                if (text.Length > 0) notes = text;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException) { }
+        if (LatestVersion != version || notes.Length == 0) return;
+        _notesVersion = version;
+        _notes = notes;
+        Changed?.Invoke();
+    }
+
     public int Percent { get; private set; }
 
     public long DownloadedBytes { get; private set; }
@@ -132,6 +161,12 @@ sealed class Updater
             JsonElement release = document.RootElement;
             string tag = release.GetProperty("tag_name").GetString()!;
             LatestVersion = Normalize(Version.Parse(tag.TrimStart('v')));
+            if (LatestVersion >= CurrentVersion)
+            {
+                string body = release.TryGetProperty("body", out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() ?? "" : "";
+                _ = FetchNotesAsync(LatestVersion, ReleaseNotes.Plain(body));
+            }
             if (LatestVersion <= CurrentVersion)
             {
                 SetState(Stage.Latest);
@@ -154,7 +189,7 @@ sealed class Updater
         }
     }
 
-    public async Task<bool> InstallAsync()
+    public async Task<bool> InstallAsync(Func<Task> beforeRestart)
     {
         if (State != Stage.Available || _asset is not { } asset || ExePath.Length == 0) return false;
 
@@ -173,6 +208,7 @@ sealed class Updater
             ReplaceExe(path);
             try
             {
+                await beforeRestart();
                 using Process restarted = Process.Start(new ProcessStartInfo(ExePath, RestartedFlag) { UseShellExecute = false })
                     ?? throw new InvalidOperationException("The updated application did not start.");
             }

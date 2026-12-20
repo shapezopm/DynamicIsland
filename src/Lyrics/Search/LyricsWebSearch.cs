@@ -98,7 +98,7 @@ internal sealed class LyricsWebSearch : ILyricsProvider
             throw new IOException("Unexpected page content type");
         if (response.Content.Headers.ContentLength > 2 * 1024 * 1024) throw new IOException("Page too large");
         await using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var bytes = new MemoryStream();
+        using var bytes = new MemoryStream((int)(response.Content.Headers.ContentLength ?? 0));
         byte[] buffer = new byte[8192];
         int count;
         while ((count = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
@@ -106,7 +106,7 @@ internal sealed class LyricsWebSearch : ILyricsProvider
             if (bytes.Length + count > 2 * 1024 * 1024) throw new IOException("Page too large");
             bytes.Write(buffer, 0, count);
         }
-        return Encoding.UTF8.GetString(bytes.ToArray());
+        return Encoding.UTF8.GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
     }
 
     internal static Uri[] Discover(string html) => Links.Matches(WebUtility.HtmlDecode(html))

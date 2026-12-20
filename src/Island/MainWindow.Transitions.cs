@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -119,6 +119,43 @@ public partial class MainWindow
         EasingFunction = WeatherEase,
         FillBehavior = FillBehavior.Stop,
     };
+
+    internal static void SwitchSubpage(FrameworkElement incoming, FrameworkElement outgoing,
+        bool forward, Action finished, bool animate = true)
+    {
+        bool fresh = !incoming.IsVisible;
+        bool play = animate && outgoing.IsVisible && SystemParameters.ClientAreaAnimation;
+        double direction = forward ? 1 : -1;
+        double start = fresh ? direction * 12 : (incoming.RenderTransform as TranslateTransform)?.X ?? 0;
+        double exit = (outgoing.RenderTransform as TranslateTransform)?.X ?? 0;
+        double opacity = fresh ? 0 : incoming.Opacity;
+        incoming.IsHitTestVisible = true;
+        outgoing.IsHitTestVisible = false;
+        incoming.SetVisible(true);
+        incoming.BeginAnimation(OpacityProperty, null);
+        incoming.RenderTransform = Transform.Identity;
+        void Finish()
+        {
+            outgoing.SetVisible(false);
+            outgoing.BeginAnimation(OpacityProperty, null);
+            outgoing.RenderTransform = Transform.Identity;
+            finished();
+        }
+        if (!play) { Finish(); return; }
+        var enter = new TranslateTransform();
+        var leave = new TranslateTransform();
+        incoming.RenderTransform = enter;
+        outgoing.RenderTransform = leave;
+        // Do not crossfade two sets of labels. Give the expanding pill room for the last row.
+        var delay = TimeSpan.FromMilliseconds(opacity > 0 ? 0 : forward ? 150 : 100);
+        enter.BeginAnimation(TranslateTransform.XProperty, Delayed(start, 0, delay, TimeSpan.FromMilliseconds(295), SlideEase));
+        incoming.BeginAnimation(OpacityProperty, Delayed(opacity, 1, delay, TimeSpan.FromMilliseconds(150)));
+        leave.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(exit, -direction * 6, Ms(100))
+            { EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn } });
+        var fade = new DoubleAnimation(outgoing.Opacity, 0, Ms(forward ? 150 : 100));
+        fade.Completed += (_, _) => { if (ReferenceEquals(outgoing.RenderTransform, leave)) Finish(); };
+        outgoing.BeginAnimation(OpacityProperty, fade);
+    }
 
     void SlideOut(FrameworkElement view, int direction, Func<bool>? isCurrent = null)
     {
@@ -262,6 +299,7 @@ public partial class MainWindow
         view.IsHitTestVisible = false;
         view.Visibility = Visibility.Collapsed;
         ClearRowSlides(view);
+        ReleasePageContent(view);
         view.BeginAnimation(OpacityProperty, null);
         view.Opacity = 0;
         ScaleTransform scale = FadeScaleOf(view);

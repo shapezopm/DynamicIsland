@@ -26,6 +26,33 @@ public partial class MainWindow
 
     void QrScreen_Click(object sender, RoutedEventArgs e) => ReadQr(false);
 
+    async void QrClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_readingQr) return;
+        _readingQr = true;
+        try
+        {
+            if (Clipboard.GetImage() is not { } image)
+            {
+                Notify(Glyph.Qr, _dim, "В буфере нет картинки", "Скопируйте изображение с QR-кодом", force: true);
+                return;
+            }
+            int width = image.PixelWidth, height = image.PixelHeight;
+            var pixels = new byte[QrReader.BufferSize(width,height)];
+            new FormatConvertedBitmap(image,PixelFormats.Bgr32,null,0).CopyPixels(pixels,width*4,0);
+            string? found = await Task.Run(() => QrReader.DecodePixels(pixels,width,height));
+            if (string.IsNullOrWhiteSpace(found))
+                Notify(Glyph.Qr, _dim, "QR-код не найден", "Попробуйте выделить код на экране", force: true);
+            else ShowQr(found, false);
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            Notify(Glyph.Qr, _dim, "Не удалось прочитать картинку", "Попробуйте меньший фрагмент", force: true);
+        }
+        finally { _readingQr = false; }
+    }
+
     void QrArea_Click(object sender, RoutedEventArgs e) => ReadQr(true);
 
     void QrInput_Click(object sender, MouseButtonEventArgs e)
@@ -145,33 +172,47 @@ public partial class MainWindow
         _readingQr = true;
         ShowPanel(Panel.None);
         string? found = null;
-        bool looked = false;
+        bool looked = false, cancelled = false;
         try
         {
             await Task.Delay(MenuHideTime);
             Int32Rect? area = pickArea ? await PickAreaAsync() : QrReader.Desktop;
+            if (!pickArea && _displays.Length > 0)
+            {
+                Rect r = Home.Bounds;
+                area = new Int32Rect((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height);
+            }
+            cancelled = area is null;
             if (area is { } chosen)
             {
-                found = await Task.Run(() => QrReader.Read(chosen));
+                var hits=await Task.Run(()=>QrReader.Scan(chosen));
+                if(hits.Length>1)
+                {
+                    found=ChooseCode(chosen,hits);
+                    if(found==null)return;
+                }
+                else found=hits.FirstOrDefault()?.Text;
                 looked = true;
             }
         }
         catch (Exception ex)
         {
             App.Log(ex);
+            Notify(Glyph.Qr, _dim, "Не удалось считать экран", "Попробуйте выделить область", force: true);
         }
         finally
         {
             _readingQr = false;
         }
         if (looked) ShowQr(found, pickArea);
+        else if (cancelled && _panel == Panel.None) { ShowPanel(Panel.Qr); ResyncPointer(LongCollapseDelay); }
     }
 
     async Task<Int32Rect?> PickAreaAsync()
     {
         var picker = new AreaPicker(QrReader.Desktop);
         _pickingArea = true;
-        Notify(Glyph.Qr, Brushes.White, "РћР±РІРµРґРёС‚Рµ QR-РєРѕРґ", "Esc РёР»Рё РїСЂР°РІР°СЏ РєРЅРѕРїРєР° вЂ” РѕС‚РјРµРЅР°", PickerHintSeconds, true);
+        Notify(Glyph.Qr, Brushes.White, "Обведите QR-код", "Esc или правая кнопка — отмена", PickerHintSeconds, true);
         try
         {
             picker.ShowDialog();
@@ -190,7 +231,7 @@ public partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(found))
         {
-            Notify(Glyph.Qr, _dim, "QR-РєРѕРґ РЅРµ РЅР°Р№РґРµРЅ", inArea ? "Р’ РІС‹Р±СЂР°РЅРЅРѕР№ РѕР±Р»Р°СЃС‚Рё РµРіРѕ РЅРµ РІРёРґРЅРѕ" : "РќР° СЌРєСЂР°РЅРµ РµРіРѕ РЅРµ РІРёРґРЅРѕ", force: true);
+            Notify(Glyph.Qr, _dim, "QR-код не найден", inArea ? "В выбранной области его не видно" : "На экране его не видно", force: true);
             return;
         }
 
@@ -198,8 +239,39 @@ public partial class MainWindow
         bool link = Uri.TryCreate(text, UriKind.Absolute, out Uri? address)
             && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps);
         bool copied = Copy(text);
-        string title = link ? copied ? "РЎРєРѕРїРёСЂРѕРІР°РЅРѕ В· РєР»РёРє РѕС‚РєСЂРѕРµС‚" : "РЎСЃС‹Р»РєР° В· РєР»РёРє РѕС‚РєСЂРѕРµС‚" : copied ? "РўРµРєСЃС‚ СЃРєРѕРїРёСЂРѕРІР°РЅ" : "QR-РєРѕРґ";
+        string title = copied ? "Текст скопирован" : "QR-код";
+        if (link) title = (copied ? "Скопировано · " : "Открыть · ") + address!.IdnHost;
         Notify(Glyph.Qr, Brushes.White, title, text.ReplaceLineEndings(" "), QrNoticeSeconds, true, open: link ? () => OpenLink(address!) : null);
+    }
+
+    string? ChooseCode(Int32Rect area, ZXing.Result[] results)
+    {
+        var canvas=new System.Windows.Controls.Canvas { Background=new SolidColorBrush(Color.FromArgb(95,0,0,0)) };
+        var overlay=new Window {Owner=this,WindowStyle=WindowStyle.None,AllowsTransparency=true,ShowInTaskbar=false,
+            ResizeMode=ResizeMode.NoResize,Topmost=true,Background=Brushes.Transparent,Content=canvas};
+        string? selected=null;
+        overlay.KeyDown+=(_,e)=>{if(e.Key==Key.Escape)overlay.Close();};
+        overlay.MouseRightButtonUp+=(_,_)=>overlay.Close();
+        overlay.SourceInitialized+=(_,_)=>{
+            Native.MoveAndSize(new System.Windows.Interop.WindowInteropHelper(overlay).Handle,area.X,area.Y,area.Width,area.Height);
+            double dpi=VisualTreeHelper.GetDpi(overlay).DpiScaleX;
+            for(int j=0;j<results.Length;j++)
+            {
+                var hit=results[j];
+                var pts=hit.ResultPoints;
+                if(pts==null || pts.Length==0)continue;
+                double x=pts.Min(p=>p.X),y=pts.Min(p=>p.Y);
+                var b=new System.Windows.Controls.Button {Content=$"QR {j+1}",FontSize=14,Foreground=Brushes.White,
+                    Background=new SolidColorBrush(Color.FromArgb(88,0,0,0)), BorderBrush=Brushes.LightGreen,BorderThickness=new(3),
+                    Width=Math.Max(48,(pts.Max(p=>p.X)-x+24)/dpi),Height=Math.Max(40,(pts.Max(p=>p.Y)-y+24)/dpi)};
+                System.Windows.Controls.Canvas.SetLeft(b,(x-12)/dpi);
+                System.Windows.Controls.Canvas.SetTop(b,(y-12)/dpi);
+                b.Click+=(_,_)=>{selected=hit.Text;overlay.Close();};
+                canvas.Children.Add(b);
+            }
+        };
+        overlay.ShowDialog();
+        return selected;
     }
 
     static bool Copy(string text)

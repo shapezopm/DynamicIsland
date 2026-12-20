@@ -8,9 +8,9 @@ namespace DynamicIsland;
 
 internal sealed record LyricsCacheOptions
 {
-    public int MaxMemoryEntries { get; init; } = 128;
-    public int MaxMemoryCandidates { get; init; } = 128;
-    public long MaxMemoryBytes { get; init; } = 8 * 1024 * 1024;
+    public int MaxMemoryEntries { get; init; } = 24;
+    public int MaxMemoryCandidates { get; init; } = 64;
+    public long MaxMemoryBytes { get; init; } = 3 * 1024 * 1024;
     public int MaxDiskEntries { get; init; } = 500;
     public long MaxDiskBytes { get; init; } = 20 * 1024 * 1024;
     public int MaxFileBytes { get; init; } = 2 * 1024 * 1024;
@@ -42,7 +42,7 @@ internal sealed class LyricsCache
         Func<string>? providerPolicy = null)
     {
         _directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "LyricsCache")));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppProfile.Name, "LyricsCache")));
         if (string.Equals(_directory, Path.TrimEndingDirectorySeparator(Path.GetPathRoot(_directory)!), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The cache directory cannot be a filesystem root.", nameof(directory));
         _time = time ?? TimeProvider.System;

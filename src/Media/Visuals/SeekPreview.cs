@@ -1,6 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
-using System.Globalization;
+
 
 namespace DynamicIsland;
 
@@ -31,7 +31,7 @@ sealed class SeekPreview : FrameworkElement
     double _time;
     PulseTrace? _pulseTrace;
     PulsePreset.Paint? _pulsePaint;
-    string _displayMode = "";
+
     TimeSpan? _lastFrame;
     readonly Spring _energy = new(0, RiseStiffness, RiseDamping);
     Brush _glowTone = Lit, _glowDim = Shades.White(TrackShapeBar.UnplayedOpacity), _glowHalo = TrackShapeBar.MakeHalo(Colors.White);
@@ -48,13 +48,6 @@ sealed class SeekPreview : FrameworkElement
     }
 
     public SeekPreviewKind Kind { get; set; }
-
-    internal void SetDisplayMode(string label)
-    {
-        if (_displayMode == label) return;
-        _displayMode = label;
-        InvalidateVisual();
-    }
 
     internal void Tint(Color color)
     {
@@ -109,7 +102,7 @@ sealed class SeekPreview : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w <= 0 || h <= 0) return;
 
-        double left = Padding, right = w - Padding, middle = h / 2 + (_displayMode.Length > 0 ? 5 : 0);
+        double left = Padding, right = w - Padding, middle = h / 2;
         if (right <= left) return;
         // Прогресс плавно ходит туда-обратно; курсор «ездит» по полосе для режимов под курсором.
         double fraction = 0.5 + 0.35 * Math.Sin(_time * ProgressSpeed);
@@ -136,13 +129,6 @@ sealed class SeekPreview : FrameworkElement
                     TrackExample, .48, _glowTone, _glowDim, pointer: .52 + .24 * Math.Sin(_time * 1.9), relief: true);
                 break;
             default: Ripple(dc, left, right, middle, pointer); break;
-        }
-        if (_displayMode.Length > 0)
-        {
-            var label = new FormattedText(_displayMode, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 9, Lit, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            double x = (w - label.Width) / 2;
-            dc.DrawText(label, new Point(x, 1));
         }
     }
 
@@ -174,7 +160,7 @@ sealed class SeekPreview : FrameworkElement
         {
             double pointer = restStart + (right - restStart) * (.5 + .21 * Math.Sin(_time * 1.5));
             WaveBar.DrawRipples(dc, WaveDimPen, restStart, right, middle, pointer, .94, _time * WaveBar.RippleSpeed, .62,
-                fullWidth: _displayMode == "Всегда");
+                fullWidth: false);
         }
         else if (restStart < right)
             dc.DrawLine(WaveDimPen, new Point(restStart, middle), new Point(right, middle));

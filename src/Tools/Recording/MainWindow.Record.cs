@@ -23,7 +23,8 @@ public partial class MainWindow
     void ApplyRecordTint()
     {
         RecordDot.Fill = BubbleRecordDot.Fill = RecordBigIcon.Fill = _recordTint;
-        RecordText.Foreground = BubbleRecordText.Foreground = MenuRecord.Foreground = _recordTint;
+        RecordText.Foreground = BubbleRecordText.Foreground = _recordTint;
+        if (LoadedPage(View.Menu)) MenuRecord.Foreground = BubbleRecordText.Foreground;
         RecordPauseDisc.Fill = _recordPauseDisc;
         foreach (FrameworkElement icon in new FrameworkElement[] { RecordPauseIcon, RecordResumeIcon })
         {
@@ -55,7 +56,7 @@ public partial class MainWindow
         RecordBigLabel.Foreground = paused ? _orange : Brushes.White;
         RecordText.Opacity = BubbleRecordText.Opacity = RecordBigTime.Opacity = paused ? PausedOpacity : 1;
         RecordInfo.Text = DescribeRecording();
-        MenuRecordIcon.Fill = _obs.Recording ? _recordTint : _dim;
+        if (LoadedPage(View.Menu)) MenuRecordIcon.Fill = _obs.Recording ? _recordTint : _dim;
         SyncRecordSetPage();
         _shownRecordSeconds = -1;
         UpdateRecord();
@@ -63,11 +64,12 @@ public partial class MainWindow
 
     void SyncRecordSetPage()
     {
+        if (!LoadedPage(View.RecordSet)) return;
         (string caption, string title) = _obs.State switch
         {
-            ObsService.Link.Ready => (_obs.Scene.Length > 0 ? $"OBS · Сцена «{_obs.Scene}»" : "OBS", _obs.Busy ? "Запускается…" : "Не пишет"),
+            ObsService.Link.Ready => (_obs.Scene.Length > 0 ? $"OBS · Сцена «{_obs.Scene}»" : "OBS", _obs.Busy ? "Запускается…" : "Готов к записи"),
             ObsService.Link.Disabled => ("Инструменты → Настройки сервера WebSocket", "Включите сервер в OBS"),
-            ObsService.Link.Refused => ("Пароль сервера WebSocket не подошёл", "OBS не пустил"),
+            ObsService.Link.Refused => ("Пароль сервера WebSocket не подошёл", "Нет доступа к OBS"),
             _ => ("", "OBS не запущен"),
         };
         RecordSetCaption.Text = caption;
@@ -93,13 +95,14 @@ public partial class MainWindow
     {
         if (!_obs.Recording)
         {
-            MenuRecord.Text = "";
+            if (LoadedPage(View.Menu)) MenuRecord.Text = "";
             return;
         }
         int seconds = (int)_obs.Elapsed.TotalSeconds;
         if (seconds == _shownRecordSeconds) return;
         _shownRecordSeconds = seconds;
-        RecordText.Text = BubbleRecordText.Text = RecordBigTime.Text = MenuRecord.Text = DescribeElapsed(TimeSpan.FromSeconds(seconds));
+        RecordText.Text = BubbleRecordText.Text = RecordBigTime.Text = DescribeElapsed(TimeSpan.FromSeconds(seconds));
+        if (LoadedPage(View.Menu)) MenuRecord.Text = RecordBigTime.Text;
         RecordInfo.Text = DescribeRecording();
         if (!_obs.Paused) BeatRecordDots();
     }

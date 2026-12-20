@@ -48,11 +48,12 @@ public partial class MainWindow
         EnsureWeatherPlace();
         var now = Settings.Weather ? _weather.Now : null;
         InfoWeatherRow.SetVisible(now is not null);
-        MenuWeather.Text = now is null ? "" : DescribeDegrees(now.Degrees);
+        if (LoadedPage(View.Menu)) MenuWeather.Text = now is null ? "" : DescribeDegrees(now.Degrees);
         if (now is not null)
         {
             InfoWeather.Text = DescribeDegrees(now.Degrees);
-            InfoWeatherIcon.Kind = MenuWeatherIcon.Kind = GlyphOf(now.Sky, now.Night);
+            InfoWeatherIcon.Kind = GlyphOf(now.Sky, now.Night);
+        if (LoadedPage(View.Menu)) MenuWeatherIcon.Kind = InfoWeatherIcon.Kind;
         }
         PublishWeather();
         UpdateMiniIsland(DateTime.Now, MiniWeatherReport());
@@ -62,6 +63,7 @@ public partial class MainWindow
     // island's Goo, so Glass, the rim tint, scale and the morph apply to it exactly as they do to Timer and Shelf.
     void PublishWeather()
     {
+        if (!LoadedPage(View.Weather)) return;
         if (_previewPlace is not null) return;
         var selected = WeatherLocation.Read(Settings.WeatherPlace) ?? WeatherLocation.Read(Settings.WeatherHome);
         var home = WeatherLocation.Read(Settings.WeatherHome);

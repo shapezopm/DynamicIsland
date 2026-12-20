@@ -53,6 +53,7 @@ static class Autostart
 
     public static void Set(bool enabled)
     {
+        if (AppProfile.Comparison) return;
         using var key = Registry.CurrentUser.CreateSubKey(RunKey)
             ?? throw new InvalidOperationException("Не удалось открыть раздел автозапуска Windows.");
 

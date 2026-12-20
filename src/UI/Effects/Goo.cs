@@ -44,7 +44,8 @@ public sealed class Goo : FrameworkElement
 
     public void Thin(bool glass, Duration time, Action thinned)
     {
-        var fade = new ColorAnimation(Color.FromArgb(glass ? GlassAlpha : byte.MaxValue, 0, 0, 0), time);
+        var fade = new ColorAnimation(glass && Settings.TransparentGlass ? GlassSession.TransparentColor :
+            glass && Settings.LiquidGlass ? Color.FromArgb(154, 12, 13, 16) : Color.FromArgb(glass ? GlassAlpha : byte.MaxValue, 0, 0, 0), time);
         fade.Completed += (_, _) => thinned();
         _fill.BeginAnimation(SolidColorBrush.ColorProperty, fade);
     }
@@ -94,6 +95,7 @@ public sealed class Goo : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        GlassSession.BeginFrame(this);
         if (_pill.IsEmpty) return;
         Geometry body = Outline(_pill, _radius);
         DrawDetachedBubble(dc, _clockRail, _clockRailOpacity);
@@ -129,6 +131,16 @@ public sealed class Goo : FrameworkElement
     public static Geometry Union(Geometry a, Geometry b) =>
         Geometry.Combine(a, b, GeometryCombineMode.Union, null, Tolerance, ToleranceType.Absolute);
 
+    readonly Pen _innerLight = new(new LinearGradientBrush(Color.FromArgb(30,255,255,255),Color.FromArgb(10,255,245,230),75),5);
+    readonly Pen _rimLight = new(new LinearGradientBrush(new GradientStopCollection {
+        new(Color.FromArgb(96,255,255,255),0), new(Color.FromArgb(18,240,250,255),.38),
+        new(Color.FromArgb(8,255,255,255),.68), new(Color.FromArgb(68,240,249,255),1)},64),1.6);
+    internal void Refract(Color color)
+    {
+        var edge=(LinearGradientBrush)_rimLight.Brush;
+        edge.GradientStops[2].Color=Color.FromArgb(32,color.R,color.G,color.B);
+    }
+
     void DrawBody(DrawingContext dc, Geometry body)
     {
         Rect around = body.Bounds;
@@ -141,7 +153,15 @@ public sealed class Goo : FrameworkElement
         dc.DrawGeometry(null, _edge, body);
         if (_flashing) dc.DrawGeometry(null, _flash.Line, body);
         dc.Pop();
+        if (GlassSession.Draw(dc, body, this)) return;
         dc.DrawGeometry(_fill, null, body);
+        if (Settings.GlassEnabled && Settings.LiquidGlass)
+        {
+            dc.PushClip(body);
+            dc.DrawGeometry(null, _innerLight, body);
+            dc.DrawGeometry(null, _rimLight, body);
+            dc.Pop();
+        }
         if (_flashing)
             foreach (Pen mist in _flash.Mists) dc.DrawGeometry(null, mist, body);
     }

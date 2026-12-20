@@ -22,7 +22,7 @@ public sealed class Icon : FrameworkElement
     const double PieceStagger = 0.06;
     const double Absent = 0.001, Complete = 0.999;
     const double SweepReach = GridSize * 4;
-    const string SymbolFont = "./Fonts/#SF Pro Text";
+    const string SymbolFont = "SF-Pro-Text-Medium.otf";
     static readonly FontWeight SymbolWeight = FontWeights.Medium;
     static readonly Vector Slant = new(1, 1), Across = new(1, 0);
 
@@ -274,7 +274,8 @@ public sealed class Icon : FrameworkElement
 
     static GlyphTypeface? LoadFace()
     {
-        return new GlyphTypeface(new Uri("pack://application:,,,/DynamicIsland;component/Fonts/SF-Pro-Text-Medium.otf"));
+        var file = new Uri(IslandFonts.Base, "Fonts/" + SymbolFont);
+        return System.IO.File.Exists(file.LocalPath) ? new GlyphTypeface(file) : null;
     }
 
     static Geometry Outline(Symbol symbol)

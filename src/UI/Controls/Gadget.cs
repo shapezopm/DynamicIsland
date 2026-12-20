@@ -14,7 +14,7 @@ public sealed class Gadget : FrameworkElement
     const double SpinFrom = -140, DropFrom = -34, LandSeconds = 0.9;
     const double SwayDegrees = 11, SwaySeconds = 1.25, BobHeight = 1, BobSeconds = 1.05;
 
-    static readonly Dictionary<Model, BitmapSource[]> Sheets = [];
+    static readonly Dictionary<Model, WeakReference<BitmapSource[]>> Sheets = [];
 
     public static readonly DependencyProperty TurnProperty = DependencyProperty.Register(
         nameof(Turn), typeof(double), typeof(Gadget),
@@ -23,6 +23,7 @@ public sealed class Gadget : FrameworkElement
     readonly RotateTransform _rock = new();
     readonly TranslateTransform _lift = new();
     BitmapSource[] _frames = [];
+    readonly ImageDrawing _current = new(), _next = new();
 
     public Gadget()
     {
@@ -52,37 +53,54 @@ public sealed class Gadget : FrameworkElement
         InvalidateVisual();
     }
 
+    internal void Release()
+    {
+        BeginAnimation(TurnProperty, null);
+        _lift.BeginAnimation(TranslateTransform.YProperty, null);
+        _rock.BeginAnimation(RotateTransform.AngleProperty, null);
+        _frames = [];
+        // WPF can retain the final drawing while the panel is collapsed.
+        _current.ImageSource = _next.ImageSource = null;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         if (_frames.Length == 0) return;
         double at = Math.Clamp((Turn - FirstTurn) / TurnStep, 0, FrameCount - 1);
         int near = (int)at;
         var box = new Rect(RenderSize);
-        dc.DrawImage(_frames[near], box);
+        _current.Rect = box;
+        _current.ImageSource = _frames[near];
+        dc.DrawDrawing(_current);
         double blend = at - near;
         if (blend <= 0) return;
+        _next.Rect = box;
+        _next.ImageSource = _frames[near + 1];
         dc.PushOpacity(blend);
-        dc.DrawImage(_frames[near + 1], box);
+        dc.DrawDrawing(_next);
         dc.Pop();
     }
 
     static BitmapSource[] FramesOf(Model model)
     {
-        if (Sheets.TryGetValue(model, out BitmapSource[]? frames)) return frames;
+        if (Sheets.TryGetValue(model, out var weak) && weak.TryGetTarget(out var existing)) return existing;
 
+        using var resource = typeof(Gadget).Assembly.GetManifestResourceStream($"Gadgets/{model}.png")
+            ?? throw new InvalidOperationException($"Missing gadget sheet {model}");
         var sheet = new BitmapImage();
         sheet.BeginInit();
-        sheet.UriSource = new Uri($"pack://application:,,,/DynamicIsland;component/Gadgets/{model}.png");
+        sheet.StreamSource = resource;
         sheet.CacheOption = BitmapCacheOption.OnLoad;
         sheet.EndInit();
         sheet.Freeze();
 
         int width = sheet.PixelWidth / SheetColumns;
         int height = sheet.PixelHeight / ((FrameCount + SheetColumns - 1) / SheetColumns);
-        frames = new BitmapSource[FrameCount];
+        var frames = new BitmapSource[FrameCount];
         for (int i = 0; i < FrameCount; i++)
             frames[i] = Shades.Frozen(new CroppedBitmap(sheet, new Int32Rect(i % SheetColumns * width, i / SheetColumns * height, width, height)));
-        return Sheets[model] = frames;
+        Sheets[model] = new(frames);
+        return frames;
     }
 
     static DoubleAnimationUsingKeyFrames Swaying(double from, double to, TimeSpan wait, TimeSpan landed, IEasingFunction land,

@@ -35,7 +35,7 @@ internal static class LyricsMatcher
         bool versionConfirmed = LyricsNormalizer.Normalize(track.Title, track.Artist).VersionTags.SequenceEqual(prepared.Metadata.VersionTags);
         bool sync = prepared.HasUsableSync && versionConfirmed && (!track.Duration.CanMatch
             || FitsSource(candidate, track.Duration.Value.TotalSeconds)
-                && (candidate.Duration <= 0 || Math.Abs(candidate.Duration - track.Duration.Value.TotalSeconds) <= 5));
+                && (candidate.Duration <= 0 || Math.Abs(candidate.Duration - track.Duration.Value.TotalSeconds) <= DurationTolerance(track.Duration.Value.TotalSeconds)));
         if (sync) return new(track.PositionQuality == PositionQuality.Unknown
             ? LyricsStatus.AwaitingVerification : LyricsStatus.Synced, candidate,
             track.PositionQuality == PositionQuality.Unknown ? None : candidate.Lines, null, ["UserSelected"]);
@@ -164,14 +164,15 @@ internal static class LyricsMatcher
 
         if (synced.Length > 0)
         {
-            if (_autoSync) synced = PreferSameRecordingLeader(synced);
+            synced = PreferSameRecordingLeader(synced);
             Scored[] leading = synced[0];
             Scored best = leading[0];
             if (best.CanAuto && best.SyncedScore >= MinimumScore)
             {
                 if (CompetingVersionWithoutDuration(identity, best, relevant)) return Decision(LyricsStatus.Ambiguous, leading, "UnverifiedCompetingVersion");
                 Scored[] rivals = VersionRivals(synced, identity, best).Where(other =>
-                    !ConfirmedSameRecording(track, best, other) && !(_autoSync && SameRecording(best, other))).ToArray();
+                    !ConfirmedSameRecording(track, best, other) && !(_autoSync && SameRecording(best, other))
+                    && !(SameRecording(best, other) && best.DurationDelta<=5 && other.DurationDelta<=10)).ToArray();
                 if (rivals.Length > 0 && best.SyncedScore - rivals.Max(score => score.SyncedScore) < MinimumMargin)
                     return Decision(LyricsStatus.Ambiguous, leading, "InsufficientMargin");
                 if (instrumentals.Any(group => group[0].CanAuto)) return Decision(LyricsStatus.Ambiguous, leading, "InstrumentalConflict");
@@ -200,6 +201,7 @@ internal static class LyricsMatcher
             return Decision(LyricsStatus.Instrumental, leading, "AcceptedInstrumental", keepCandidate: true);
         }
         Scored[] diagnostic = groups.OrderByDescending(group => group[0].IdentityScore)
+            .ThenByDescending(group => group[0].SyncedScore)
             .ThenBy(group => group[0].Prepared.DocumentKey, StringComparer.Ordinal).First();
         LyricsStatus status = diagnostic[0].IdentityScore is >= 70 and < MinimumScore
             || diagnostic[0].SyncUsable && diagnostic[0].SyncedScore is >= 70 and < MinimumScore
@@ -287,7 +289,6 @@ internal static class LyricsMatcher
         bool versionConfirmed = false;
         bool requiresDuration = false;
         bool requiresConfirmation = false;
-        bool uploaderUnverified = false;
         if (identity.Hypotheses.Length == 0 || identity.Metadata.BaseTitle.Length == 0 || prepared.Metadata.BaseTitle.Length == 0)
             reasons.Add("TitleUnavailable");
         else
@@ -320,7 +321,6 @@ internal static class LyricsMatcher
                     if (!similar && uploaderLength)
                     {
                         artist = 15;
-                        uploaderUnverified = true;
                         reasons.Add("UploaderArtistUnverified");
                     }
                     else
@@ -375,8 +375,15 @@ internal static class LyricsMatcher
         bool shortDocumentForLongMedia = prepared.HasUsableSync && track.Duration.CanMatch && mediaSeconds > 600
             && mediaSeconds > candidate.Lines.LastOrDefault(line => !Lyric.IsWordless(line.Text)).Time.TotalSeconds * 3;
         if (shortDocumentForLongMedia) reasons.Add("LyricDocumentMuchShorterThanMedia");
+        bool closeLength=sync && title==25 && artist==25 && versionConfirmed && !requiresDuration
+            && delta>5 && delta<=DurationTolerance(mediaSeconds) && candidate.TimingWarnings.Length==0;
+        if(closeLength)
+        {
+            reasons.Remove("DurationDiagnosticOnly");
+            reasons.Add("ExactRecordingWithinTolerance");
+        }
         bool auto = !unverifiedProvider && !shortDocumentForLongMedia && !hard && !requiresConfirmation && title >= 22 && artist >= 22 && (versionConfirmed || plainOnly) && identityScore >= MinimumScore
-            && (plainOnly || !hasIndependentDuration || delta <= 5)
+            && (plainOnly || !hasIndependentDuration || delta <= 5 || closeLength)
             && (hasIndependentDuration || title == 25 && artist == 25 || requiresDuration && !sync)
             && (!requiresDuration || !sync || delta <= 2);
         if (!auto && reasons.Count == 0) reasons.Add("InsufficientIdentityEvidence");
@@ -402,6 +409,7 @@ internal static class LyricsMatcher
             .ToArray();
         if (same.Length < 2) return synced;
         Scored[] chosen = same.OrderBy(group => group[0].DurationDelta ?? double.MaxValue)
+            .ThenByDescending(group => group[0].SyncedScore)
             .ThenBy(group => group[0].Prepared.DocumentKey, StringComparer.Ordinal).First();
         return new[] { chosen }.Concat(synced.Where(group => !ReferenceEquals(group, chosen))).ToArray();
     }
@@ -459,6 +467,9 @@ internal static class LyricsMatcher
             .Select(line => line with { Time = TimeSpan.FromTicks((long)(line.Time.Ticks * factor)) }).ToArray();
         return match with { Lines = fitted, ReasonCodes = match.ReasonCodes.Append("FittedToTrackLength").ToArray() };
     }
+
+    // A few seconds of silence around the same recording need not invalidate its timestamps.
+    static double DurationTolerance(double seconds) => Math.Clamp(seconds*.04,5,10);
 
     static bool FitsSource(LyricsCandidate candidate, double seconds) => candidate.End <= seconds + EndSlack
         || candidate.Duration > 0 && Math.Abs(candidate.Duration - seconds) <= 5 && candidate.End <= seconds + 5

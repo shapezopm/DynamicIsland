@@ -21,7 +21,7 @@ public partial class MainWindow
         _startupUpdateChecked = true;
 
         // Give Discord time to publish its initial voice state while the release loads.
-        await Task.WhenAll(_updater.CheckAsync(), Task.Delay(TimeSpan.FromSeconds(2)));
+        await Task.WhenAll(CheckUpdatesAsync(), Task.Delay(TimeSpan.FromSeconds(2)));
         if (_updater.State != Updater.Stage.Available || _updater.LatestVersion is not { } version
             || _discord.InCall || _panel == Panel.Update) return;
 
@@ -35,6 +35,7 @@ public partial class MainWindow
         Action? open = null, string? key = null, Func<bool>? isRelevant = null, Geometry? mark = null,
         string? avatar = null, ImageSource? logo = null, string? actionLabel = null)
     {
+
         EnqueueNotification(View.Notice, seconds, () =>
         {
             Color color = tint.Color;
@@ -95,7 +96,6 @@ public partial class MainWindow
 
     void OnNetworkChanged(NetworkService.State was, NetworkService.State now)
     {
-        if (!Settings.Network) return;
 
         if (now.Vpn != was.Vpn)
         {

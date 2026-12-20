@@ -40,6 +40,14 @@ public partial class MainWindow
     TimeSpan? _soundCloudWaveformDuration;
     static bool UseTrackShape => !Settings.LineBar && !Settings.SeekWave;
 
+    double _seekRestAt;
+    void WakeSeek()
+    {
+        if (_view != View.MediaBig) return;
+        _seekRestAt = _clock.Elapsed.TotalSeconds + 1.2;
+        if (!_seekLoop.Running) _seekLoop.Start();
+    }
+
     void StartSeekLoop()
     {
         _seekFill.Value = _seekFill.Velocity = 0;
@@ -96,6 +104,14 @@ public partial class MainWindow
 
     bool AdvanceSeek(double dt)
     {
+        if (_view == View.Karaoke)
+        {
+            if (HiddenByFullscreen || _sentAway) return false;
+            KaraokePage.AdvanceRail(_media.Position,_media.Duration,dt,_media.IsPlaying);
+            if (!_media.IsPlaying) return false;
+            KaraokePage.Fill(LyricTime);
+            return true;
+        }
         if (_view != View.MediaBig && !_scrubbing) return false;
 
         double now = _clock.Elapsed.TotalSeconds;
@@ -113,9 +129,7 @@ public partial class MainWindow
         _seekEnergy.Target = _media.IsPlaying ? 1 : 0;
         if (_seekEnergy.Target > _seekEnergy.Value) _seekEnergy.Tune(EnergyRiseStiffness, EnergyRiseDamping);
         else _seekEnergy.Tune(EnergyFallStiffness, EnergyFallDamping);
-        _seekFill.Advance(dt);
-        _seekHeight.Advance(dt);
-        _seekEnergy.Advance(dt);
+        bool moving = _seekFill.Advance(dt) | _seekHeight.Advance(dt) | _seekEnergy.Advance(dt);
 
         if (_seekDisplay == SeekDisplay.TrackShape)
         {
@@ -163,12 +177,15 @@ public partial class MainWindow
         bool estimated = known && _media.DisplayDuration.Origin == DurationOrigin.ProgressEstimate;
         var label = counted ? ((int)at.TotalSeconds, known ? (int)duration.TotalSeconds : NoSeconds, estimated)
             : (NoSeconds, NoSeconds, false);
-        if (label == _seekLabel) return true;
+        bool active = moving || _media.IsPlaying || preview || _playerScrolling || SeekArea.IsMouseOver;
+        if (active) _seekRestAt = now + 1.2;
+        bool keepRunning = active || now < _seekRestAt;
+        if (label == _seekLabel) return keepRunning;
 
         _seekLabel = label;
         PosText.Text = counted ? FormatTime(at) : NoTime;
         RemText.Text = known ? (estimated ? "≈" : "") + FormatTime(duration) : NoTime;
-        return true;
+        return keepRunning;
     }
 
     void MarkLineStarts(TimeSpan duration)
@@ -238,6 +255,7 @@ public partial class MainWindow
         if (SeekArea.ActualWidth <= 0 || !_media.Seekable) return;
 
         _scrubbing = true;
+        WakeSeek();
         _scrubFraction = SeekFraction(e);
         _seekFill.Tune(900, 60);
         PosText.Foreground = RemText.Foreground = Brushes.White;

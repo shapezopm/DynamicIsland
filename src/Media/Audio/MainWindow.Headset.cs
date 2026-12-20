@@ -21,7 +21,7 @@ public partial class MainWindow
 
     void ShowHeadset(string name, Gadget.Model model, int level, bool low)
     {
-        if (_ringing) return;
+        if (_ringing || Settings.GameMode) return;
 
         Brush tint = low ? _red : Brushes.White;
         HeadsetLabel.Text = name;
@@ -31,6 +31,7 @@ public partial class MainWindow
         HeadsetPercent.Foreground = HeadsetFill.Background = tint;
 
         ShowTransient(View.Headset, HeadsetSeconds);
+        if (_view != View.Headset) return;
         HeadsetFill.BeginAnimation(WidthProperty, Delayed(0, ChargeFillWidth * level / 100.0, HeadsetFillDelay, HeadsetFillRun,
             new CubicEase { EasingMode = EasingMode.EaseOut }));
         HeadsetGadget.Play(model, low, HeadsetGadgetDelay, TimeSpan.FromSeconds(HeadsetSeconds));

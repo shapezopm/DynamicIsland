@@ -6,6 +6,13 @@ static partial class Settings
     static readonly int[] AvatarCounts = [3, 4, 5, 6];
     static readonly double[] MessageSeconds = [3.5, 6, 10];
 
+    static bool _serein = ReadSwitch(nameof(SereinEnabled), false);
+    public static bool SereinEnabled
+    {
+        get => _serein;
+        set => Write(nameof(SereinEnabled), _serein = value);
+    }
+
     static bool _discordEnabled = ReadSwitch(nameof(DiscordEnabled), false);
     static bool _discordMusicBubble = ReadSwitch(nameof(DiscordMusicBubble)), _discordMusicMini = ReadSwitch(nameof(DiscordMusicMini), false);
     static int _discordMusicState = Math.Clamp(Read(nameof(DiscordMusicState), _discordMusicMini ? (int)DiscordMusicState.Mini : (int)DiscordMusicState.Compact), 0, 2);

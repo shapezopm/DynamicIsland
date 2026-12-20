@@ -51,6 +51,7 @@ public sealed class CompactLyric : FrameworkElement
     {
         public required Brush Fill { get; init; }
         public SolidColorBrush? Solid { get; init; }
+        public ScaleTransform? Depth { get; init; }
         public required TranslateTransform Effect { get; init; }
         public required double Center { get; init; }
         public required int Index { get; init; }
@@ -125,6 +126,7 @@ public sealed class CompactLyric : FrameworkElement
 
     readonly VisualCollection _visuals;
     Cluster[] _clusters = [];
+    Glyph[] _glyphs = [];
     readonly List<TranslateTransform> _partShifts = [];
     readonly List<Point> _partMiddles = [];
     Parting? _parting;
@@ -171,6 +173,7 @@ public sealed class CompactLyric : FrameworkElement
     public double Tempo { get; set; } = 1;
 
     // Заливка слева направо: только для текста песни с таймингом, не для названия трека.
+    internal bool PreviewOnly { get; set; }
     public bool Sweeps { get; set; }
 
     // Доля спетой строки (0..1): меняет цвет букв без перестройки визуалов.
@@ -207,7 +210,7 @@ public sealed class CompactLyric : FrameworkElement
         _progress = 0;
         _shown = 0;
         _appliedEffect = LyricFx.Off;
-        _mask = Sweeps ? NewMask() : null;
+        _mask = Sweeps && !PreviewOnly ? NewMask() : null;
         _visuals.Clear();
         _partShifts.Clear();
         _partMiddles.Clear();
@@ -217,8 +220,9 @@ public sealed class CompactLyric : FrameworkElement
         _glyphCount = letters.Length;
         int clusterSize = Math.Max((parts.Length + MaxClusters - 1) / MaxClusters, 1);
         _clusters = [.. parts.Chunk(clusterSize).Select(cluster => CreateCluster(whole, shown, cluster, letters, brush))];
+        _glyphs = [.. AllPieces().SelectMany(piece => piece.Glyphs)];
         UpdateMask();
-        foreach (Glyph glyph in AllGlyphs()) ApplyTint(glyph);
+        foreach (Glyph glyph in _glyphs) ApplyTint(glyph);
         _parting = _change == LyricChange.Wave ? new Parting([.. _partMiddles]) : null;
         InvalidateMeasure();
     }
@@ -235,18 +239,18 @@ public sealed class CompactLyric : FrameworkElement
         if (effect != LyricFx.Shimmer && (!animate || _progress >= 1)) effect = LyricFx.Off;
         bool movingEffect = effect == LyricFx.Glow;
         // Перелив зависит от прогресса и сохраняет оттенок на паузе и после конца строки.
-        if (movingEffect || effect == LyricFx.Shimmer && (settling || effect != _appliedEffect))
+        if (effect != LyricFx.Off && (settling || effect != _appliedEffect))
             RefreshEffects(Clock.Elapsed.TotalSeconds);
         else if (effect == LyricFx.Off && _appliedEffect != LyricFx.Off && !_leaving) ResetEffects();
         _appliedEffect = effect;
 
-        if (_parting == null) return movingEffect || settling;
+        if (_parting == null || _parting.SettledAt(pointer)) return movingEffect || settling;
         bool moving = _parting.Advance(pointer, dt);
         for (int i = 0; i < _parting.Count; i++)
         {
             Vector offset = _parting[i];
-            _partShifts[i].X = offset.X;
-            _partShifts[i].Y = offset.Y;
+            if (_partShifts[i].X != offset.X) _partShifts[i].X = offset.X;
+            if (_partShifts[i].Y != offset.Y) _partShifts[i].Y = offset.Y;
         }
         return moving || movingEffect || settling;
     }
@@ -256,14 +260,14 @@ public sealed class CompactLyric : FrameworkElement
         if (_accent == color) return;
         _accent = color;
         if (IsEntered && _appliedEffect == LyricFx.Shimmer)
-            foreach (Glyph glyph in AllGlyphs()) ApplyTint(glyph);
+            foreach (Glyph glyph in _glyphs) ApplyTint(glyph);
     }
 
     internal void SetCaptionColor(Color color)
     {
         if (Sweeps || _sung == color) return;
         _sung = color;
-        foreach (Glyph glyph in AllGlyphs())
+        foreach (Glyph glyph in _glyphs)
             if (glyph.Fill is SolidColorBrush solid) solid.Color = color;
     }
 
@@ -305,16 +309,21 @@ public sealed class CompactLyric : FrameworkElement
 
     IEnumerable<Piece> AllPieces() => _clusters.SelectMany(cluster => cluster.Pieces);
 
-    IEnumerable<Glyph> AllGlyphs() => AllPieces().SelectMany(piece => piece.Glyphs);
 
     void RefreshEffects(double time)
     {
-        foreach (Glyph glyph in AllGlyphs())
+        foreach (Glyph glyph in _glyphs)
         {
             LyricFxLetter letter = LyricFxPlan.Letter(_shown, glyph.Center, _glyphCount, Tempo, glyph.Index);
             LyricFxFrame frame = LyricFxPlan.Sample(TextEffect, EffectStrength, time, letter, IsEntered);
-            glyph.Effect.X = frame.X;
-            glyph.Effect.Y = frame.Y;
+            if (glyph.Effect.X != frame.X) glyph.Effect.X = frame.X;
+            if (glyph.Effect.Y != frame.Y) glyph.Effect.Y = frame.Y;
+            if (glyph.Depth is { } depth)
+            {
+                double lift = Math.Clamp(-frame.Y / 3, 0, 1);
+                if (depth.ScaleX != 1 - lift * .075) depth.ScaleX = 1 - lift * .075;
+                if (depth.ScaleY != 1 + lift * .14) depth.ScaleY = 1 + lift * .14;
+            }
             glyph.Shade = frame.Shade;
             glyph.Glow = frame.Glow;
             ApplyTint(glyph);
@@ -323,10 +332,11 @@ public sealed class CompactLyric : FrameworkElement
 
     void ResetEffects()
     {
-        foreach (Glyph glyph in AllGlyphs())
+        foreach (Glyph glyph in _glyphs)
         {
             glyph.Effect.X = 0;
             glyph.Effect.Y = 0;
+            if (glyph.Depth is { } depth) depth.ScaleX = depth.ScaleY = 1;
             glyph.Shade = 0;
             glyph.Glow = 0;
             ApplyTint(glyph);
@@ -339,7 +349,8 @@ public sealed class CompactLyric : FrameworkElement
         if (glyph.Solid == null) return;
         // Перелив переводит спетую букву в цвет полосы трека, свечение подсвечивает её белым.
         Color color = Tint(_sung, _accent, glyph.Shade);
-        glyph.Solid.Color = Tint(color, Colors.White, glyph.Glow * GlowHighlight);
+        var tint = Tint(color, Colors.White, glyph.Glow * GlowHighlight);
+        if (glyph.Solid.Color != tint) glyph.Solid.Color = tint;
     }
 
     // Одна маска на всю строку, координаты абсолютные (как в открытом острове): спетая часть непрозрачна,
@@ -365,19 +376,16 @@ public sealed class CompactLyric : FrameworkElement
         // У перелива яркость хвоста следует заливке, без общего высветления неспетого текста.
         double edge = shimmer ? Math.Min(SweepEdge, width - front) : SweepEdge;
         GradientStopCollection stops = _mask.GradientStops;
-        stops[0].Color = Colors.Black;
-        stops[0].Offset = 0;
-        stops[1].Color = Colors.Black;
+
         stops[1].Offset = Math.Clamp((front - edge) / width, 0, 1);
         stops[2].Offset = Math.Clamp(front / width, 0, 1);
-        stops[3].Offset = 1;
+        if (stops[3].Offset != 1) stops[3].Offset = 1;
         // Остальные эффекты постепенно повышают непрозрачность в конце строки.
         const double liftStart = 0.85;
         double t = shimmer && _shown < 1 ? 0 : Math.Clamp((_shown - liftStart) / (1 - liftStart), 0, 1);
         t = t * t * (3 - 2 * t);
         byte alpha = (byte)(UnsungMaskAlpha + (255 - UnsungMaskAlpha) * t);
-        stops[2].Color = Color.FromArgb(alpha, 0, 0, 0);
-        stops[3].Color = Color.FromArgb(alpha, 0, 0, 0);
+        if (stops[2].Color.A != alpha) stops[2].Color = stops[3].Color = Color.FromArgb(alpha, 0, 0, 0);
     }
 
     static Color Tint(Color from, Color to, double t) => Color.FromRgb(
@@ -501,7 +509,10 @@ public sealed class CompactLyric : FrameworkElement
             SolidColorBrush? solid = Sweeps ? new SolidColorBrush(_sung) : null;
             Brush fill = solid ?? brush.Clone();
             var effect = new TranslateTransform();
-            var glyph = new DrawingVisual { Transform = effect };
+            var depth = TextEffect == LyricFx.Glow && SystemParameters.ClientAreaAnimation
+                ? new ScaleTransform(1,1,letter.Left + letter.Width/2, _size.Height*.75) : null;
+            var glyph = new DrawingVisual { Transform = depth == null ? effect :
+                new TransformGroup { Children = { depth, effect } } };
             TextOptions.SetTextHintingMode(glyph, TextHintingMode.Animated);
             using (DrawingContext dc = glyph.RenderOpen())
             {
@@ -515,6 +526,7 @@ public sealed class CompactLyric : FrameworkElement
                 Fill = fill,
                 Solid = solid,
                 Effect = effect,
+                Depth = depth,
                 Index = i,
                 Center = _size.Width > 0 ? (letter.Left + letter.Width / 2) / _size.Width : 0.5,
             });
@@ -529,11 +541,15 @@ public sealed class CompactLyric : FrameworkElement
         if (double.IsInfinity(maxWidth) || Format(text, Brushes.White).WidthIncludingTrailingWhitespace <= maxWidth) return text;
 
         int[] starts = StringInfo.ParseCombiningCharacters(text);
-        int kept = starts.Length - 1;
-        string cut;
-        do cut = text[..starts[kept]].TrimEnd() + Ellipsis;
-        while (Format(cut, Brushes.White).WidthIncludingTrailingWhitespace > maxWidth && kept-- > 0);
-        return cut;
+        int lo = 0, hi = starts.Length - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            string candidate = text[..starts[mid]].TrimEnd() + Ellipsis;
+            if (Format(candidate, Brushes.White).WidthIncludingTrailingWhitespace <= maxWidth) lo = mid;
+            else hi = mid - 1;
+        }
+        return hi < 0 ? "" : text[..starts[lo]].TrimEnd() + Ellipsis;
     }
 
     FormattedText Format(string text, Brush fill) => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,

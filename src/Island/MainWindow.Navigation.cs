@@ -6,12 +6,15 @@ public partial class MainWindow
 {
     // The island normally does not activate; use the existing hook only while
     // the user is interacting with it. Key pairs/repeats are owned by the hook.
-    bool CanNavigateBack() => !_pickingArea && (_hovered || IsActive) && _panel != Panel.None;
+    bool CanNavigateBack() => !_draggingOut && !_pickingArea && (_hovered || IsActive) && _panel != Panel.None;
 
     void QueueNavigateBack() => Dispatcher.BeginInvoke(() =>
     {
+        if (_cancelMapMove!=null) { _cancelMapMove(); return; }
         if (!CanNavigateBack()) return;
         var e = new RoutedEventArgs();
+        if (_panel == Panel.Mixer && MixerPage.BackFromSources()) return;
+        if (_panel == Panel.Flex && _layoutIndex >= 0) { ScreenPickerBack_Click(this,e); return; }
         if (_lyricsEditorOpen) { ReturnToLyricsSources(); return; }
         if (_panel == Panel.Weather && WeatherSubpageOpen) { CloseWeatherSubpages(); return; }
         if (_panel is Panel.LyricsManual or Panel.LyricsDiagnostics) { ReturnToLyricsSources(); return; }
@@ -27,11 +30,12 @@ public partial class MainWindow
         {
             Panel.Menu => Panel.Player,
             Panel.Player => Panel.None,
-            Panel.Update or Panel.LyricsSettings or Panel.Sources or Panel.MiniSettings => Panel.Settings,
-            Panel.Integrations => Panel.LyricsSettings,
+            Panel.Activities => Panel.Menu,
+            Panel.Actions or Panel.Update or Panel.LyricsSettings or Panel.Sources or Panel.MiniSettings or Panel.Flex => Panel.Settings,
+            Panel.Integrations => Panel.Actions,
             Panel.BrowserMusicGuide => Panel.BrowserMusic,
             Panel.DiscordVoice or Panel.DiscordMessages => Panel.Discord,
-            Panel.Lyrics or Panel.LyricsSources or Panel.Voice => Panel.Player,
+            Panel.Karaoke or Panel.Lyrics or Panel.LyricsSources or Panel.Voice => Panel.Player,
             _ => Panel.Menu,
         });
     });

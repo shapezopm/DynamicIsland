@@ -9,7 +9,6 @@ public partial class MainWindow
 {
     const double MinPillSize = 24;
     const double MinScale = 0.01;
-    const double ShadowFadeHeight = 50;
     const double OffscreenMargin = 30;
     const double PressedScale = 0.93, PressedOpenScale = 0.975, HoverScale = 1.07;
     const double BubbleGap = 7;
@@ -23,7 +22,6 @@ public partial class MainWindow
     const double ShelfBubblePadding = 13, ShelfBubblePaddingWithTimer = 10;
     const double MinViewScale = 0.5, MaxViewScale = 1.15;
     const double CacheScaleTolerance = 0.001;
-    const double ShadowReach = 100;
     static readonly TimeSpan GlassTime = TimeSpan.FromMilliseconds(300);
 
     readonly Spring _width = new(34), _height = new(34), _radius = new(17);
@@ -48,7 +46,6 @@ public partial class MainWindow
     double _clipRadius;
     bool _morphing;
     bool _shapeDirty;
-    bool _shadowDeferred;
     bool _simplifiedAnimationEffects;
     int _lateShapeFrames;
     readonly DelayedAction _restoreAnimationEffects;
@@ -71,18 +68,32 @@ public partial class MainWindow
         if (_simplifiedAnimationEffects) return;
 
         _simplifiedAnimationEffects = true;
-        Shadow.BeginAnimation(OpacityProperty, null);
-        Shadow.Visibility = Visibility.Hidden;
     }
 
     void RestoreAnimationEffects()
     {
         _lateShapeFrames = 0;
         _simplifiedAnimationEffects = false;
-        if (_shadowDeferred) return;
-        UpdateShadowGeometry();
-        Shadow.Opacity = ShadowOpacity(_height.Value);
-        Shadow.Visibility = Visibility.Visible;
+    }
+
+    // Keep the horizontal anchor and both activity rails fixed. Only resize
+    // the layered surface vertically, in steps, never on every spring tick.
+    readonly DelayedAction _shrinkBuffer;
+    internal static double BufferHeight(double pillHeight, double userScale)
+    {
+        // Keep the surface stable between expanded views. In recovery mode
+        // even compact transitions keep the same native window size.
+        if (!App.RenderRecovery && pillHeight <= CompactMaxHeight) return 160;
+        double scale = App.RenderRecovery ? LargestScale / 100d :
+            Math.Clamp(Math.Ceiling(userScale * 10) / 10, 1, LargestScale / 100d);
+        return Math.Ceiling(622 * scale + LargestGap);
+    }
+
+    void ShrinkBuffer()
+    {
+        if (_morphing || _grab != Grab.None || EdgeZone.IsMouseCaptured) return;
+        double height = BufferHeight(Math.Max(_height.Value, _height.Target), Math.Max(_userScale.Value, _userScale.Target));
+        if (Height > height) Height = height;
     }
 
     void UpdateTargets()
@@ -97,6 +108,8 @@ public partial class MainWindow
         UpdateBubbleTargets(compact);
         _width.Target = shape.Width + pull * PullWidening + Math.Abs(lean) * LeanStretch;
         _height.Target = shape.Height + pull;
+        double buffer = BufferHeight(_height.Target, Math.Max(_userScale.Value, _userScale.Target));
+        if (buffer > Height) Height = buffer;
         _radius.Target = shape.Radius + pull * PullRounding;
         _leanX.Target = lean;
         if (TryGetMediaSpot(_view, out MediaSpot spot))
@@ -107,23 +120,24 @@ public partial class MainWindow
             AimCoverAtWholePixels(spot, shape.Width, _inlineClockWidth.Target);
         }
         if (dragging) TuneDragSprings(true);
-        _offsetY.Target = (HiddenByFullscreen || _sentAway) && !_ringing ? -(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale) : 0;
+        UpdateEdge();
+        _offsetY.Target = (HiddenByFullscreen || _sentAway || _atEdge) && !_ringing ? -(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale) : 0;
         bool inline = Settings.ClockActivitiesInline;
         bool pressShape = _pressed && _pressedCoverView is null || inline && _pressedBubble == InlineClockRail;
-        bool hoverShape = _hovered || inline && _inlineClockHovered;
+        bool hoverShape = !GlassSession.Active && (_hovered || inline && _inlineClockHovered);
         _scale.Target = dragging ? 1 : pressShape ? (compact ? PressedScale : PressedOpenScale) : hoverShape && compact ? HoverScale : 1;
-        _bubbleScale.Target = _pressedBubble == Bubble ? PressedScale : _bubbleHovered ? HoverScale : 1;
+        _bubbleScale.Target = _pressedBubble == Bubble ? PressedScale : _bubbleHovered && !GlassSession.Active ? HoverScale : 1;
         _leftClockScale.Target = !ClockRailOnLeft ? 1
-            : _pressedBubble == InlineClockRail ? PressedScale : _inlineClockHovered ? HoverScale : 1;
-        _callVoiceScale.Target = detachedVoice && _grab == Grab.Lean ? 1 : _callVoicePressed ? PressedScale : _callVoiceHovered ? HoverScale : 1;
+            : _pressedBubble == InlineClockRail ? PressedScale : _inlineClockHovered && !GlassSession.Active ? HoverScale : 1;
+        _callVoiceScale.Target = detachedVoice && _grab == Grab.Lean ? 1 : _callVoicePressed ? PressedScale : _callVoiceHovered && !GlassSession.Active ? HoverScale : 1;
         StartShapeLoop();
     }
 
     void UpdateBubbleTargets(bool compact)
     {
         SyncMiniBubble(MiniWeatherReport());
-        bool record = _obs.Recording && _view != View.Record;
-        bool timer = _countdown.IsActive && _view != View.Timer;
+        bool record = !MovedAway(Role.Record) && _obs.Recording && _view != View.Record;
+        bool timer = !MovedAway(Role.Timer) && _countdown.IsActive && _view != View.Timer;
         bool alarm = _nextClockAlarm is not null && _view != View.AlarmCompact;
         bool stopwatch = ClockStopwatchInIsland && _view != View.StopwatchCompact;
         bool shelf = ShowShelfCount || ShowSeparateWeather;
@@ -182,7 +196,7 @@ public partial class MainWindow
     }
 
     bool ShowShelfCount => Settings.ShelfEnabled && _shelf.Items.Count > 0 && !_shelfBubbleHidden;
-    bool ShowSeparateWeather => Settings.MiniWeatherSeparate && Settings.MiniComponents.HasFlag(MiniComponent.Weather) && MiniWeatherReport() is not null;
+    bool ShowSeparateWeather => !MovedAway(Role.Weather) && Settings.MiniWeatherSeparate && Settings.MiniComponents.HasFlag(MiniComponent.Weather) && MiniWeatherReport() is not null;
 
     double MeasureShelfBubble()
     {
@@ -198,7 +212,9 @@ public partial class MainWindow
 
     bool AdvanceShape(double dt)
     {
+        bool scrollChanged = false;
         bool sceneMoving = false, sceneChanged = false, weatherMoving = false, listMoving = false, weatherChanged = false;
+
         double morphDt = dt;
         if (_rootMenuMorphElapsed < RootMenuMorphSeconds)
         {
@@ -215,16 +231,23 @@ public partial class MainWindow
         }
         foreach (Spring spring in _springs)
         {
+            if (spring.Value == spring.Target && spring.Velocity == 0) continue;
             bool weather = ReferenceEquals(spring, _weatherScroll)
                 || ReferenceEquals(spring, _weatherDaysScroll)
                 || ReferenceEquals(spring, _weatherPageSpring);
-            if (spring.Value != spring.Target || spring.Velocity != 0)
-            {
-                if (weather) weatherChanged = true;
-                else sceneChanged = true;
-            }
+            if (weather) weatherChanged = true;
+            else if (spring == _lookScroll || spring == _updateNotesScroll || spring == _shelfScroll)
+                scrollChanged = true;
+            else sceneChanged = true;
             bool morphSpring = morphDt != dt && (spring == _width || spring == _height || spring == _radius || _spotSprings.Contains(spring));
             bool active = spring.Advance(morphSpring ? morphDt : dt);
+            // A sub-pixel tail should not keep rerasterizing the entire glass outline.
+            if (active && (spring == _width || spring == _height || spring == _radius)
+                && Math.Abs(spring.Value - spring.Target) < .06 && Math.Abs(spring.Velocity) < .9)
+            {
+                spring.Snap(spring.Target);
+                active = false;
+            }
             if (weather) weatherMoving |= active;
             else sceneMoving |= active;
         }
@@ -241,13 +264,28 @@ public partial class MainWindow
         bool redrawShape = _shapeDirty || sceneChanged || _morphing;
         _shapeDirty = false;
         if (redrawShape) ApplyShape();
-        else if (weatherChanged || _weatherPageOverlay is not null)
+        else
         {
-            ApplyWeatherScroll();
-            ApplyWeatherPageTransition();
+            // Moving page content does not change the outline, shadow or glass.
+            if (scrollChanged || _lookLayoutDirty)
+            {
+                ApplyLookScroll();
+                ApplyShelfScroll();
+                ApplyUpdateNotesScroll();
+            }
+            if (weatherChanged || _weatherPageOverlay is not null)
+            {
+                ApplyWeatherScroll();
+                ApplyWeatherPageTransition();
+            }
         }
+        _lookLayoutDirty = false;
         if (!moving)
+        {
             EndMorph();
+            if (Height > BufferHeight(_height.Target, _userScale.Target))
+                _shrinkBuffer.Schedule(TimeSpan.FromMilliseconds(850));
+        }
         return moving || IsLyricSettling;
     }
 
@@ -261,29 +299,28 @@ public partial class MainWindow
         double scale = Math.Max(_scale.Value, MinScale), size = Math.Max(_userScale.Value, MinScale);
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
 
-        if (!_shadowDeferred && !_simplifiedAnimationEffects) Shadow.Opacity = ShadowOpacity(h);
         if (pill != _clipRect || r != _clipRadius)
         {
             _clipRect = pill;
             _clipRadius = r;
             Pill.Clip = Host.Clip = Shared.Clip = Squircle.Of(pill, r);
-            if (!_shadowDeferred && !_simplifiedAnimationEffects) UpdateShadowGeometry();
         }
 
         var contentPill = new Rect(pill.Left, pill.Top, contentWidth, h);
         if (_view == View.Qr) UpdateQrReveal(h);
-        FitMediaViews(contentPill.Width, h);
+        if (_view is View.Media or View.MediaBig || Shared.IsVisible) FitMediaViews(contentPill.Width, h);
         if (_morphing) FitViews(w, h);
         ShiftCompactClockContent(inlineWidth);
         ApplyShelfScroll();
-        if (WeatherView.IsVisible) ApplyWeatherScroll();
+        if (LoadedPage(View.Weather) && WeatherView.IsVisible) ApplyWeatherScroll();
         ApplyWeatherPageTransition();
         ApplyLookScroll();
         ApplyUpdateNotesScroll();
-        StretchVolumeBar();
+        if (_volumeOvershoot.Value != 0 || VolStretch.ScaleX != 1) StretchVolumeBar();
+        if (_brightnessOvershoot.Value != 0 || BrightStretch.ScaleX != 1) StretchBrightnessBar();
 
         IslandScale.ScaleX = IslandScale.ScaleY = scale;
-        PlaceCoverAndBars(contentPill);
+        if (Shared.Visibility == Visibility.Visible) PlaceCoverAndBars(contentPill);
         Rect leftClock = PlaceClockRail(pill, r, contentPill.Right, inlineWidth, scale, out double leftClockOpacity);
         Rect voice = PlaceDetachedDiscordVoice(pill, r, scale);
         Rect bubble = PlaceBubble(pill, r, scale, voice);
@@ -291,9 +328,10 @@ public partial class MainWindow
         if (!bubble.IsEmpty || !leftClock.IsEmpty || inlineWidth > 0)
         {
             Rect occupied = Rect.Union(Rect.Union(pill, bubble), Rect.Union(voice, leftClock));
-            (size, lean) = FitClockRail(occupied, scale, size, lean, Math.Min(Width, SystemParameters.PrimaryScreenWidth));
+            (size, lean) = FitClockRail(occupied, scale, size, lean, Math.Min(Width, ScreenWidth));
         }
         RootSize.ScaleX = RootSize.ScaleY = size;
+        PlaceEdge();
         RootMove.Y = _offsetY.Value + _topGap.Value / size;
         double pixels = Math.Max(size * dpi, MinScale);
         RootLean.X = Math.Round(lean * pixels) / pixels;
@@ -327,14 +365,6 @@ public partial class MainWindow
         LyricSnap.Y = _lyricSnapY.Value;
     }
 
-    static Geometry Around(Geometry hole)
-    {
-        var around = new GeometryGroup { FillRule = FillRule.EvenOdd };
-        around.Children.Add(new RectangleGeometry(new Rect(-ShadowReach, -ShadowReach, HostWidth + 2 * ShadowReach, HostHeight + 2 * ShadowReach)));
-        around.Children.Add(hole);
-        return around;
-    }
-
     void CutGlass(double dpi)
     {
         if (!_glass.IsOn || Body.TransformToAncestor(this) is not Transform place) return;
@@ -345,18 +375,18 @@ public partial class MainWindow
 
     void SyncGlass(bool animate)
     {
-        if (Settings.Glass)
+        if (Settings.GlassEnabled)
         {
             _glass.Show();
             Reshape();
         }
         TimeSpan transition = animate ? GlassTime : TimeSpan.Zero;
-        Body.Thin(Settings.Glass, transition, HideGlassOnceCovered);
+        Body.Thin(Settings.GlassEnabled, transition, HideGlassOnceCovered);
     }
 
     void HideGlassOnceCovered()
     {
-        if (Settings.Glass || !_glass.IsOn) return;
+        if (Settings.GlassEnabled || GlassSession.NativeGlass || !_glass.IsOn) return;
         _glass.Hide();
         Reshape();
     }
@@ -365,23 +395,6 @@ public partial class MainWindow
     {
         _clipRect = Rect.Empty;
         ApplyShape();
-    }
-
-    static double ShadowOpacity(double height) => Math.Clamp((height - CompactMaxHeight) / ShadowFadeHeight, 0, 1);
-
-    void UpdateShadowGeometry()
-    {
-        Shadow.Data = Host.Clip;
-        Shadow.Clip = _glass.IsOn ? Around(Shadow.Data) : null;
-    }
-
-    void DeferShadowDuringTransition()
-    {
-        // A changing outline needs a new shadow surface on every frame.
-        if (_shadowDeferred) return;
-        _shadowDeferred = true;
-        Shadow.BeginAnimation(OpacityProperty, null);
-        Shadow.Visibility = Visibility.Hidden;
     }
 
     double VisibleBubbleSplit(double split, double pillHeight) => ShowsVoice
@@ -426,7 +439,7 @@ public partial class MainWindow
 
     double CompactClockBaseWidth(View view)
     {
-        bool sharesPill = view != View.Timer && _countdown.IsActive
+        bool sharesPill = view != View.Timer && !MovedAway(Role.Timer) && _countdown.IsActive
             || view != View.AlarmCompact && _nextClockAlarm is not null
             || view != View.StopwatchCompact && ClockStopwatchInIsland;
         if (!sharesPill) return PillShapes[view].Width;
@@ -641,17 +654,6 @@ public partial class MainWindow
         _clockRailTransition = false;
         _rootMenuMorphElapsed = RootMenuMorphSeconds;
         foreach (FrameworkElement view in _views.Values) FitView(view, 1, 0);
-        if (!_shadowDeferred) return;
-        _shadowDeferred = false;
-        if (_simplifiedAnimationEffects) return;
-        Shadow.Opacity = ShadowOpacity(_height.Value);
-        UpdateShadowGeometry();
-        Shadow.Visibility = Visibility.Visible;
-        if (Shadow.Opacity > 0 && SystemParameters.ClientAreaAnimation)
-            Shadow.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Shadow.Opacity, Motion.Ms(120))
-            {
-                EasingFunction = WeatherEase,
-                FillBehavior = FillBehavior.Stop,
-            });
+
     }
 }

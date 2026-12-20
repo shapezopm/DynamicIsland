@@ -35,7 +35,8 @@ public partial class MainWindow
     void ApplyTimerTint()
     {
         TimerRing.Stroke = BubbleRing.Stroke = BigRing.Stroke = _timerTint;
-        TimerText.Foreground = BubbleText.Foreground = BigTimer.Foreground = BigTimerLabel.Foreground = MenuTimer.Foreground = _timerTint;
+        TimerText.Foreground = BubbleText.Foreground = BigTimer.Foreground = BigTimerLabel.Foreground = _timerTint;
+        if (LoadedPage(View.Menu)) MenuTimer.Foreground = BigTimerLabel.Foreground;
         TimerDisc.Fill = _timerTint;
         TimerPauseIcon.Fill = TimerPauseIcon.Stroke = TimerPlayIcon.Fill = TimerPlayIcon.Stroke = _timerTint;
         TimerRing.RenderTransformOrigin = BubbleRing.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -46,6 +47,7 @@ public partial class MainWindow
 
     void StartTimer(TimeSpan total)
     {
+
         _countdown.Start(total);
         BigTimerLabel.Text = "Таймер · " + DescribeDuration(total);
         _panel = Panel.None;
@@ -56,8 +58,9 @@ public partial class MainWindow
 
     void StopTimer()
     {
+
         _countdown.Stop();
-        MenuTimer.Text = "";
+        if (LoadedPage(View.Menu)) MenuTimer.Text = "";
         SyncMenuClockActivities();
         SetUrgent(false);
     }
@@ -101,7 +104,8 @@ public partial class MainWindow
         _shownSeconds = seconds;
         string text = $"{seconds / 60}:{seconds % 60:00}";
         bool widthChanged = BubbleText.Text.Length != text.Length;
-        TimerText.Text = BubbleText.Text = BigTimer.Text = MenuTimer.Text = text;
+        TimerText.Text = BubbleText.Text = BigTimer.Text = text;
+        if (LoadedPage(View.Menu)) MenuTimer.Text = BigTimer.Text;
         SyncMenuClockActivities();
         if (widthChanged && Settings.ClockActivitiesInline) UpdateTargets();
 
@@ -134,6 +138,7 @@ public partial class MainWindow
 
     void OnTimerFinished()
     {
+
         string total = DescribeDuration(_countdown.Total);
         StopTimer();
         _ringing = true;

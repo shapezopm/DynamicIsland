@@ -118,10 +118,13 @@ public sealed class RowList : StackPanel
         UpdateHighlight();
     }
 
+    internal Func<Visual, FrameworkElement?>? NestedRow { get; set; }
+
     void UpdateHighlight()
     {
         UIElement? row = InternalChildren.Cast<UIElement>()
             .FirstOrDefault(item => item.IsMouseOver && !GetSuppressHover(item) && (item is ButtonBase || GetHoverButton(item) is not null));
+        if (row == null && IsMouseOver && Mouse.DirectlyOver is Visual hit) row = NestedRow?.Invoke(hit);
         if (row != null) MoveTo(row);
 
         bool lit = row != null;
@@ -147,10 +150,14 @@ public sealed class RowList : StackPanel
         _loop.Start();
     }
 
+    internal bool FollowRowMotion { get; set; }
     void MoveTo(UIElement row)
     {
+        if (FollowRowMotion) _shape.Transform = row.RenderTransform;
         if (MatchHighlightToRowWidth) _highlightRow = row;
-        Vector offset = VisualTreeHelper.GetOffset(row);
+        Vector offset = VisualTreeHelper.GetParent(row) == this
+            ? VisualTreeHelper.GetOffset(row)
+            : (Vector)row.TranslatePoint(new Point(), this);
         if (TileColumns > 0)
         {
             _tileTop.Target = offset.Y;
@@ -159,7 +166,7 @@ public sealed class RowList : StackPanel
         }
         double leading = IsHorizontal ? offset.X : offset.Y;
         double trailing = leading + (IsHorizontal ? row.RenderSize.Width : row.RenderSize.Height);
-        _glassBack.Target = Settings.Glass && (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
+        _glassBack.Target = Settings.GlassEnabled && (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
         if (_shown.Value < HiddenBelow)
         {
             _leading.Snap(leading);
@@ -204,7 +211,7 @@ public sealed class RowList : StackPanel
 
     void ApplyHighlight()
     {
-        double glass = Settings.Glass ? Math.Clamp(_glassBack.Value, 0, 1) : 0;
+        double glass = Settings.GlassEnabled ? Math.Clamp(_glassBack.Value, 0, 1) : 0;
         bool horizontal = IsHorizontal;
         bool fullCell = horizontal && CellHighlightInset.HasValue;
         double x = fullCell ? CellHighlightInset.GetValueOrDefault() : horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + GlassBackInsetX * glass;

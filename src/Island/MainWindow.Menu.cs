@@ -21,15 +21,22 @@ public partial class MainWindow
     Border? _openLookTiles;
     readonly Spring _lookScroll = new(0, 260, 30);
     readonly Spring _updateNotesScroll = new(0, 260, 30);
+    bool _lookLayoutDirty;
     double _appliedLookScroll = double.NaN;
 
     void SettingsRow_Click(object sender, RoutedEventArgs e) => ShowPanelAndCheckUpdate(Panel.Settings);
+
+    void LoadingAction_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_view == View.Loading && UpdateLoading) ShowPanel(Panel.Update);
+    }
 
     void UpdateRow_Click(object sender, RoutedEventArgs e)
     {
         RefreshUpdatePage();
         ShowPanel(Panel.Update);
-        _ = _updater.CheckAsync(force: true);
+        _ = CheckUpdatesAsync(force: true);
     }
 
     static string ReleaseRepository => Updater.Repository is { } repository && Updater.IsRepository(repository)
@@ -59,7 +66,7 @@ public partial class MainWindow
     void ShowPanelAndCheckUpdate(Panel panel)
     {
         ShowPanel(panel);
-        _ = _updater.CheckAsync();
+        _ = CheckUpdatesAsync();
     }
 
     void Autostart_Click(object sender, RoutedEventArgs e)
@@ -114,6 +121,26 @@ public partial class MainWindow
         StirLyrics();
     }
 
+    void KaraokeProgress_Click(object sender,RoutedEventArgs e)
+    {
+        Settings.KaraokeProgress=!Settings.KaraokeProgress;
+        KaraokeProgressSwitch.Set(Settings.KaraokeProgress,true);
+    }
+
+    void Actions_Click(object sender,RoutedEventArgs e) => ShowPanel(Panel.Actions);
+
+    void Alerts_Click(object sender,RoutedEventArgs e)
+    {
+        Settings.Alerts = !Settings.Alerts;
+        AlertsSwitch.Set(Settings.Alerts,true);
+        if (!Settings.Alerts)
+        {
+            _notifications.RemoveAll(n => n.View is View.Notice or View.Message);
+            _noticeEnd=0;
+            RefreshScreens();
+        }
+    }
+
     void Rim_Click(object sender, RoutedEventArgs e)
     {
         Settings.Rim = !Settings.Rim;
@@ -127,10 +154,11 @@ public partial class MainWindow
         UpdateSwitches(true);
     }
 
-    void Network_Click(object sender, RoutedEventArgs e)
+    void Screens_Click(object sender, RoutedEventArgs e)
     {
-        Settings.Network = !Settings.Network;
-        UpdateSwitches(true);
+        CloseScreenPicker();
+        RefreshFlex();
+        ShowPanel(Panel.Flex);
     }
 
     void Fullscreen_Click(object sender, RoutedEventArgs e)
@@ -143,47 +171,153 @@ public partial class MainWindow
     void UpdateSwitches(bool animate)
     {
         SyncDiscordSwitches(animate);
-        LyricsState.Text = Settings.Lyrics ? "Вкл" : "Выкл";
-        LyricsSwitch.Set(Settings.Lyrics, animate);
-        LyricEffectsSwitch.Set(Settings.LyricEffects, animate);
-        UnsyncedLyricsSwitch.Set(Settings.UnsyncedLyrics, animate);
-        PointerLyricSegments.Set(Settings.PointerLyric ? FirstPointerLyricShape + (int)Settings.PointerLyricShape : PointerLyricOff, animate);
-        LyricPartingSwitch.Set(Settings.LyricParting, animate);
-        RimSwitch.Set(Settings.Rim, animate);
-        AppVolumeSwitch.Set(Settings.AppVolume, animate);
-        NetworkSwitch.Set(Settings.Network, animate);
-        WeatherSwitch.Set(Settings.Weather, animate);
-        ShelfSwitch.Set(Settings.ShelfEnabled, animate);
-        ShelfMenuRow.Visibility = Settings.ShelfEnabled ? Visibility.Visible : Visibility.Collapsed;
-        MenuRows.Measure(new Size(MenuView.Width, double.PositiveInfinity));
-        MenuView.Height = Math.Ceiling(MenuRows.DesiredSize.Height);
-        FullscreenSwitch.Set(Settings.HideFullscreen, animate);
-        AutostartSwitch.Set(Autostart.Enabled, animate);
+        if (LoadedPage(View.LyricsSettings))
+        {
+            LyricsSwitch.Set(Settings.Lyrics, animate);
+            LyricEffectsSwitch.Set(Settings.LyricEffects, animate);
+            UnsyncedLyricsSwitch.Set(Settings.UnsyncedLyrics, animate);
+            PointerLyricSegments.Set(Settings.PointerLyric ? FirstPointerLyricShape + (int)Settings.PointerLyricShape : PointerLyricOff, animate);
+            LyricPartingSwitch.Set(Settings.LyricParting, animate);
+        }
+        if (LoadedPage(View.Look)) RimSwitch.Set(Settings.Rim, animate);
+        if (LoadedPage(View.Actions))
+        {
+            AlertsSwitch.Set(Settings.Alerts,animate);
+            ((Toggle)ActionsView.FindName("AutoUpdateSwitch")).Set(Settings.AutoUpdate,animate);
+            ((Toggle)ActionsView.FindName("OperationsSwitch")).Set(Settings.Activities,animate);
+            KaraokeProgressSwitch.Set(Settings.KaraokeProgress,animate);
+            AppVolumeSwitch.Set(Settings.AppVolume, animate);
+        }
+        if (LoadedPage(View.Settings))
+        {
+            WeatherSwitch.Set(Settings.Weather, animate);
+            ShelfSwitch.Set(Settings.ShelfEnabled, animate);
+        }
+        if (LoadedPage(View.Menu))
+        {
+            ((Button)MenuView.FindName("OperationsRow")).SetVisible(Settings.Activities);
+            ActivityCount.Text = _activities.Length > 0 ? _activities.Length.ToString() : Settings.GameMode ? "Пауза" : "";
+            ShelfMenuRow.Visibility = Settings.ShelfEnabled ? Visibility.Visible : Visibility.Collapsed;
+            MenuRows.Measure(new Size(MenuView.Width, double.PositiveInfinity));
+            MenuView.Height = Math.Ceiling(MenuRows.DesiredSize.Height);
+        }
+        if (LoadedPage(View.Actions)) FullscreenSwitch.Set(Settings.HideFullscreen, animate);
+        if (LoadedPage(View.Settings)) AutostartSwitch.Set(Autostart.Enabled, animate);
+    }
+
+    bool UpdateLoading => _updater.State == Updater.Stage.Loading;
+
+    async Task CheckUpdatesAsync(bool force = false)
+    {
+        await _updater.CheckAsync(force);
+        if (IsLoaded && Settings.AutoUpdate && _updater.State == Updater.Stage.Available)
+            await InstallUpdateAsync();
+    }
+
+    bool _showingUpdateFinish;
+
+    async Task InstallUpdateAsync()
+    {
+        if (await _updater.InstallAsync(ShowUpdateFinishAsync)) Exit();
+        else if (_showingUpdateFinish) ResetUpdateFinish();
+    }
+
+    static void SlideUpdate(UIElement element, bool enter, int delay = 0)
+    {
+        var offset = new TranslateTransform();
+        element.RenderTransform = offset;
+        var ease = new CubicEase { EasingMode = enter ? EasingMode.EaseOut : EasingMode.EaseIn };
+        var wait = TimeSpan.FromMilliseconds(delay);
+        var run = TimeSpan.FromMilliseconds(enter ? 310 : 165);
+        offset.BeginAnimation(TranslateTransform.YProperty, Delayed(enter ? 9 : 0, enter ? 0 : -7, wait, run, ease));
+        element.BeginAnimation(OpacityProperty, Delayed(enter ? 0 : 1, enter ? 1 : 0, wait, run, ease));
+    }
+
+    void UpdateLoad_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true) SlideUpdate((UIElement)sender, true);
+    }
+
+    async Task ShowUpdateFinishAsync()
+    {
+        _showingUpdateFinish = true;
+        LoadingView.Width = 254;
+        LoadingAction.SetVisible(false);
+        LoadingText.Text = "100%";
+        UpdateFinishText.Margin = new Thickness(0,0,50,0);
+        UpdateFinishText.Text = "Обновление завершено!";
+        UpdateFinishText.SetVisible(true);
+        ShowPanel(Panel.None);
+        UpdateTargets();
+        SlideUpdate(UpdateFinishText, true, 95);
+        SlideUpdate(LoadingText, true, 155);
+        await Task.Delay(1820);
+        SlideUpdate(UpdateFinishText, false);
+        SlideUpdate(LoadingText, false);
+        await Task.Delay(180);
+        LoadingText.SetVisible(false);
+        UpdateFinishText.Margin = default;
+        UpdateFinishText.Text = "Перезапускаю остров...";
+        SlideUpdate(UpdateFinishText, true);
+        await Task.Delay(1330);
+        SlideUpdate(UpdateFinishText, false);
+        await Task.Delay(170);
+    }
+
+    void ResetUpdateFinish()
+    {
+        _showingUpdateFinish = false;
+        LoadingView.Width = PillShapes[View.Loading].Width;
+        UpdateFinishText.SetVisible(false);
+        LoadingText.BeginAnimation(OpacityProperty, null);
+        LoadingText.ClearValue(RenderTransformProperty);
+        LoadingAction.SetVisible(true);
+        LoadingText.SetVisible(true);
+        UpdateView();
+        UpdateTargets();
+    }
+
+    void AutoUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.AutoUpdate = !Settings.AutoUpdate;
+        UpdateSwitches(true);
+        if (Settings.AutoUpdate) _ = CheckUpdatesAsync(force: _updater.State != Updater.Stage.Available);
     }
 
     async void Update_Click(object sender, RoutedEventArgs e)
     {
         if (_updater.State == Updater.Stage.Available)
         {
-            if (await _updater.InstallAsync()) Exit();
+            await InstallUpdateAsync();
         }
-        else await _updater.CheckAsync(force: true);
+        else await CheckUpdatesAsync(force: true);
     }
 
     void RefreshUpdatePage()
     {
         Updater.Stage stage = _updater.State;
-        bool loading = stage == Updater.Stage.Loading;
+        bool loading = UpdateLoading;
         bool found = loading || stage == Updater.Stage.Available
             || stage == Updater.Stage.Checking && _updater.LatestVersion > Updater.CurrentVersion;
         Version version = found ? _updater.LatestVersion! : Updater.CurrentVersion;
 
-        SettingsUpdateText.SetVisible(found);
-        SettingsUpdateLabel.Foreground = UpdateRowLabel.Foreground = found ? _orange : Brushes.White;
-        SettingsUpdateIcon.Fill = SettingsUpdateChevron.Fill = UpdateRowIcon.Fill = UpdateRowChevron.Fill = found ? _orange : _dim;
-        UpdateText.Foreground = found ? _orange : _dim;
-        UpdateText.Text = loading ? _updater.Percent + "%" : "v" + version;
+        if (LoadedPage(View.Menu)) SettingsUpdateText.SetVisible(found);
+        if (LoadedPage(View.Menu)) SettingsUpdateLabel.Foreground = found ? _orange : Brushes.White;
+        if (LoadedPage(View.Menu)) SettingsUpdateIcon.Fill = SettingsUpdateChevron.Fill = found ? _orange : _dim;
+        if (LoadedPage(View.Settings))
+        {
+            UpdateRowLabel.Foreground = found ? _orange : Brushes.White;
+            UpdateRowIcon.Fill = UpdateRowChevron.Fill = found ? _orange : _dim;
+            UpdateText.Foreground = found ? _orange : _dim;
+            UpdateText.Text = loading ? _updater.Percent + "%" : "v" + version;
+        }
 
+        if (!LoadedPage(View.Update))
+        {
+            if (loading) ShowUpdateProgress();
+            if (IsLoaded && (_view == View.Loading) != loading) UpdateView();
+            return;
+        }
         UpdateVersion.Text = version.ToString();
         UpdateFrom.Text = stage switch
         {
@@ -192,7 +326,7 @@ public partial class MainWindow
             Updater.Stage.Failed => "не получилось",
             _ => found ? "вместо " + Updater.CurrentVersion : "",
         };
-        string notes = ReleaseNotes.Read(version);
+        string notes = _updater.NotesFor(version);
         UpdateNotes.SetVisible(notes.Length > 0);
         if (UpdateNotesText.Text != notes) _updateNotesScroll.Snap(0);
         UpdateNotesText.Text = notes;
@@ -214,16 +348,39 @@ public partial class MainWindow
 
         if (loading) ShowUpdateProgress();
         FitUpdatePage();
-        UpdateView();
+        if (IsLoaded && (_view == View.Loading) != loading) UpdateView();
     }
 
     void ShowUpdateProgress()
     {
-        UpdateBytes.Text = $"{_updater.DownloadedBytes >> MegabyteShift} из {_updater.TotalBytes >> MegabyteShift} МБ";
-        LoadingText.Text = _updater.Percent + "%";
-        var fill = new DoubleAnimation(_updater.Percent / 100.0, Ms(200));
-        UpdateRing.BeginAnimation(Ring.ProgressProperty, fill);
-        LoadingRing.BeginAnimation(Ring.ProgressProperty, fill);
+        int percent = _updater.Percent;
+        if (LoadedPage(View.Update)) UpdateBytes.Text = $"{_updater.DownloadedBytes >> MegabyteShift} из {_updater.TotalBytes >> MegabyteShift} МБ";
+        LoadingText.Text = percent + "%";
+        void Fill(Ring ring)
+        {
+            double target = percent / 100.0;
+            if (ring.Progress == target) return;
+            var fill = new DoubleAnimation(target, Ms(260)) { EasingFunction = new QuadraticEase() };
+            ring.BeginAnimation(Ring.ProgressProperty, fill);
+            if (!ring.IsVisible || ring.RenderTransform is not ScaleTransform scale || scale.HasAnimatedProperties) return;
+            if (scale.IsFrozen) ring.RenderTransform = scale = scale.Clone();
+            var pulse = new DoubleAnimation(1, 1.075, Ms(320))
+            {
+                AutoReverse = true, FillBehavior = FillBehavior.Stop,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            pulse.Completed += (_, _) =>
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+            pulse.From = -1;
+            pulse.To = -1.075;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+        }
+        if (LoadedPage(View.Update)) Fill(UpdateRing);
+        Fill(LoadingRing);
     }
 
     void FitUpdatePage()
@@ -254,6 +411,7 @@ public partial class MainWindow
 
     void ApplyUpdateNotesScroll()
     {
+        if (!LoadedPage(View.Update) || !UpdatePage.IsVisible) return;
         double scrolled = Math.Clamp(_updateNotesScroll.Value, 0, UpdateNotesOverflow);
         UpdateNotesMove.Y = -scrolled;
         UpdateNotesEdgeTop.Color = EdgeFade(scrolled);
@@ -275,7 +433,10 @@ public partial class MainWindow
     {
         int was = Settings.Gap;
         Settings.Gap = px;
-        if (Settings.Gap != was) ApplyLook();
+        if (Settings.Gap != was)
+        {
+            ApplyLook();
+        }
     }
 
     void EqualizerTile_Click(object sender, RoutedEventArgs e)
@@ -283,14 +444,42 @@ public partial class MainWindow
         int selection = EqualizerStrip.Children.IndexOf((UIElement)sender);
         Eq.Dots = Settings.Dots = selection == 1;
         Eq.Prism = Settings.Prism = selection == 2;
+        foreach (RadioButton tile in GlassStrip.Children)
+            if (tile.Content is GlassPreview preview) preview.InvalidateVisual();
         RefreshLookPage();
     }
 
-    void Glass_Click(object sender, RoutedEventArgs e)
+    void KaraokeStyle_Click(object sender,RoutedEventArgs e)
     {
-        Settings.Glass = !Settings.Glass;
+        int choice=KaraokeStyle.PickUnderPointer();
+        Settings.KaraokeMd3=choice<0 ? !Settings.KaraokeMd3 : choice==1;
+        KaraokeStyle.Set(Settings.KaraokeMd3?1:0,true);
+    }
+
+    void MiniProgress_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.MiniProgress = !Settings.MiniProgress;
+        MiniProgressSwitch.Set(Settings.MiniProgress,true);
+        UpdateMiniProgress();
+    }
+
+    void GlassRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(GlassTiles);
+
+    static int SelectedGlass => GlassSession.Active ? 2 : !Settings.Glass ? -1 :
+        Settings.TransparentGlass ? 2 : Settings.LiquidGlass ? 1 : 0;
+
+    void GlassTile_Click(object sender, RoutedEventArgs e)
+    {
+        int choice = GlassStrip.Children.IndexOf((UIElement)sender);
+        if (choice == SelectedGlass) choice = -1;
+        GlassSession.Stop();
+        Settings.Glass = choice >= 0;
+        Settings.LiquidGlass = choice == 1;
+        Settings.TransparentGlass = choice == 2;
+        Body.InvalidateVisual();
         RefreshLookPage();
         SyncGlass(true);
+        UpdateTargets();
     }
 
     void SeekStyleRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(SeekStyleTiles);
@@ -370,9 +559,7 @@ public partial class MainWindow
             tile.IsChecked = selected;
             if (preview.Kind is SeekPreviewKind.WavePulse or SeekPreviewKind.WaveRipples)
             {
-                string mode = selected ? "При воспроизведении" : "";
-                preview.SetDisplayMode(mode);
-                System.Windows.Automation.AutomationProperties.SetItemStatus(tile, selected ? mode : "Выключено");
+                System.Windows.Automation.AutomationProperties.SetItemStatus(tile, selected ? "Включено" : "Выключено");
             }
             if (selected) labels.Add((string)tile.Tag);
         }
@@ -416,6 +603,7 @@ public partial class MainWindow
     {
         _openLookTiles = tiles == _openLookTiles ? null : tiles;
         _appliedLookScroll = double.NaN;
+        SlideLookTiles(GlassTiles, GlassChevron);
         SlideLookTiles(EqualizerTiles, EqualizerChevron);
         SlideLookTiles(BackdropTiles, BackdropChevron);
         SlideLookTiles(LyricChangeTiles, LyricChangeChevron);
@@ -440,6 +628,9 @@ public partial class MainWindow
     {
         bool open = isOpen();
         if (!open && tiles.Visibility != Visibility.Visible) return;
+        // The template can share a frozen transform between instances.
+        if (chevron.RenderTransform.IsFrozen)
+            chevron.RenderTransform = chevron.RenderTransform.Clone();
 
         if (!SystemParameters.ClientAreaAnimation)
         {
@@ -475,7 +666,8 @@ public partial class MainWindow
         double reveal = _openLookTiles == null ? 0
             : _openLookTiles.TranslatePoint(new Point(0, _openLookTiles.ActualHeight), LookRows).Y + LookRows.Margin.Top + LookRows.Margin.Bottom - LookView.Height;
         _lookScroll.Target = Math.Clamp(Math.Max(_lookScroll.Target, reveal), 0, LookOverflow);
-        StartShapeLoop();
+        _lookLayoutDirty = true;
+        _shapeLoop.Start();
     }
 
     void ScrollLook(int notches)
@@ -486,16 +678,19 @@ public partial class MainWindow
 
     void ShrinkLookEdges(double scrolled)
     {
+        double height = LookView.Height, overflow = LookOverflow, top = LookRows.Margin.Top;
         foreach (FrameworkElement row in LookRows.Children)
         {
-            double middle = VisualTreeHelper.GetOffset(row).Y + LookRows.Margin.Top + row.ActualHeight / 2 - scrolled;
+            if (row.Visibility == Visibility.Collapsed) continue;
+            double middle = VisualTreeHelper.GetOffset(row).Y + top + row.ActualHeight / 2 - scrolled;
 
             if (row.RenderTransform is not ScaleTransform size)
             {
                 row.RenderTransform = size = new ScaleTransform();
                 row.RenderTransformOrigin = new Point(0.5, 0.5);
             }
-            size.ScaleX = size.ScaleY = ScrollEdgeScale(middle, LookView.Height, scrolled, LookOverflow);
+            double next = ScrollEdgeScale(middle, height, scrolled, overflow);
+            if (next != size.ScaleX) size.ScaleX = size.ScaleY = next;
         }
     }
 
@@ -513,6 +708,7 @@ public partial class MainWindow
 
     void ApplyLookScroll()
     {
+        if (!LoadedPage(View.Look)) return;
         double scrolled = _lookScroll.Value;
         if (!LookView.IsVisible || _appliedLookScroll == scrolled) return;
         _appliedLookScroll = scrolled;
@@ -522,7 +718,7 @@ public partial class MainWindow
         if (LookMove.Y == -scrolled) return;
 
         LookMove.Y = -scrolled;
-        if (_view == View.Look) LookRows.FollowPointer();
+        if (_view == View.Look && LookRows.IsMouseOver) LookRows.FollowPointer();
     }
 
     void Accent_Click(object sender, RoutedEventArgs e)
@@ -562,6 +758,7 @@ public partial class MainWindow
 
     void RefreshLookPage()
     {
+        if (!LoadedPage(View.Look)) return;
         RefreshLyricFxPage();
         SizeText.Text = Settings.Scale + "%";
         GapText.Text = Settings.Gap + " px";
@@ -579,12 +776,18 @@ public partial class MainWindow
             break;
         }
         RefreshSeekHoverTiles();
-        GlassSwitch.Set(Settings.Glass, LookView.IsVisible);
+        KaraokeStyle.Set(Settings.KaraokeMd3?1:0,LookView.IsVisible);
+        MiniProgressSwitch.Set(Settings.MiniProgress, LookView.IsVisible);
+        int selected = SelectedGlass;
+        for (int i = 0; i < GlassStrip.Children.Count; i++)
+            ((RadioButton)GlassStrip.Children[i]).IsChecked = i == selected;
+        GlassText.Text = selected < 0 ? "Выкл" : (string)((RadioButton)GlassStrip.Children[selected]).Tag;
         ((RadioButton)BackdropStrip.Children[(int)Settings.Backdrop]).IsChecked = true;
         ((RadioButton)LyricChangeStrip.Children[(int)Settings.LyricChange]).IsChecked = true;
         ((RadioButton)HoverStrip.Children[(int)Settings.Hover]).IsChecked = true;
         BackdropText.Text = Settings.Backdrop switch
         {
+            Backdrop.Aurora => "Орбита",
             Backdrop.Matrix => "Матрица",
             Backdrop.Stars => "Звёзды",
             Backdrop.MatrixAndStars => "Матрица и звёзды",

@@ -1,0 +1,14 @@
+[package]
+name = "island-bridge"
+version = "1.0.0"
+edition = "2024"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+serein-extension-sdk = { path = "../sdk" }
+serde = { version = "1", features = ["derive"] }
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

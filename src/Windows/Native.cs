@@ -5,7 +5,7 @@ using System.Windows;
 
 namespace DynamicIsland;
 
-static class Native
+static partial class Native
 {
     public enum MediaKey { VolumeDown = 9, VolumeUp = 10, NextTrack = 11, PreviousTrack = 12 }
 
@@ -175,6 +175,11 @@ static class Native
 
     public static bool RegisterShellHook(IntPtr hwnd) => RegisterShellHookWindow(hwnd);
 
+    // The Windows brightness flyout emits 55 on the registered SHELLHOOK message.
+    // Not a documented direction or level; treat it only as a request for a fresh sample.
+    internal static bool IsBrightnessShellSignal(int message, IntPtr wParam) =>
+        ShellMessage != 0 && message == ShellMessage && wParam.ToInt64() == 55;
+
     public static MediaKey? MediaKeyOf(int message, IntPtr wParam, IntPtr lParam) =>
         message == ShellMessage && wParam.ToInt64() == HSHELL_APPCOMMAND ? (MediaKey)((lParam.ToInt64() >> 16) & 0xFFF) : null;
 
@@ -218,6 +223,14 @@ static class Native
 
     public static void MoveAndSize(IntPtr hwnd, int x, int y, int width, int height) =>
         SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    public static System.Windows.Interop.HwndSource CreateLyricWindow() =>
+        new(new System.Windows.Interop.HwndSourceParameters("DynamicIsland.Lyrics", 1, 1)
+        {
+            WindowStyle = unchecked((int)WS_POPUP),
+            ExtendedWindowStyle = (int)(WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST),
+            UsesPerPixelOpacity = true,
+        });
 
     public static IntPtr CreateOverlayWindow()
     {
@@ -271,7 +284,7 @@ static class Native
         screen = Rect.Empty;
         foreground = GetForegroundWindow();
         if (foreground == IntPtr.Zero || foreground == self || foreground == GetDesktopWindow() || foreground == GetShellWindow()) return false;
-        if (IsMessenger(foreground)) return false;
+        if (IsFullscreenExempt(foreground)) return false;
 
         var className = new StringBuilder(ClassNameCapacity);
         GetClassName(foreground, className, className.Capacity);
@@ -284,7 +297,7 @@ static class Native
 
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         if (!GetMonitorInfo(MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST), ref info)) return false;
-        if ((info.dwFlags & MONITORINFOF_PRIMARY) == 0) return false;
+        if (self == IntPtr.Zero && (info.dwFlags & MONITORINFOF_PRIMARY) == 0) return false;
 
         RECT monitor = info.rcMonitor;
         if (window.Left > monitor.Left || window.Top > monitor.Top || window.Right < monitor.Right || window.Bottom < monitor.Bottom)
@@ -366,14 +379,14 @@ static class Native
         window != IntPtr.Zero && ThreadOfWindow(window, out uint id) != 0 ? id : 0;
 
     // Telegram-клиенты (включая Materialgram) занимают весь экран, но островок их не прячет.
-    static bool IsMessenger(IntPtr window)
+    static bool IsFullscreenExempt(IntPtr window)
     {
         try
         {
             ThreadOfWindow(window, out uint id);
             using var process = System.Diagnostics.Process.GetProcessById((int)id);
             string name = process.ProcessName;
-            return name is "Telegram" or "AyuGram" || MaterialgramWindowMode.MatchesProcess(name);
+            return name is "Telegram" or "AyuGram" or "ScreenClippingHost" or "SnippingTool" or "ScreenSketch" || MaterialgramWindowMode.MatchesProcess(name);
         }
         catch
         {
@@ -468,7 +481,7 @@ static class Native
                 _wmiServices = locator.GetType().InvokeMember("ConnectServer", Call, null, locator, [".", @"root\WMI"]);
             }
             object services = _wmiServices!;
-            object results = services.GetType().InvokeMember("ExecQuery", Call, null, services, ["SELECT CurrentBrightness FROM WmiMonitorBrightness"])!;
+            object results = services.GetType().InvokeMember("ExecQuery", Call, null, services, ["SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE"])!;
             foreach (object item in (System.Collections.IEnumerable)results)
                 return Convert.ToInt32(item.GetType().InvokeMember("CurrentBrightness", Get, null, item, null));
             return null;

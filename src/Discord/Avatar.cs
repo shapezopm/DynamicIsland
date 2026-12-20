@@ -11,14 +11,15 @@ static class AvatarImages
     const string AllowedHost = "cdn.discordapp.com";
     const int DecodeWidth = 128;
 
-    static readonly Dictionary<string, BitmapImage> Cache = [];
+    static readonly ImageCache<string, BitmapImage> Cache = new(48);
 
-    public static ImageSource? Get(string? url, Action ready)
+    public static ImageSource? Get(string? url, Avatar owner)
     {
         if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
             || uri.Scheme != Uri.UriSchemeHttps || uri.Host != AllowedHost) return null;
 
-        if (!Cache.TryGetValue(url, out BitmapImage? image))
+        var image = Cache.Get(url);
+        if (image == null)
         {
             try
             {
@@ -34,13 +35,39 @@ static class AvatarImages
                 App.Log(ex);
                 return null;
             }
-            Cache[url] = image;
-            image.DownloadFailed += (_, _) => Cache.Remove(url);
+            Cache.Remember(url, image);
         }
 
         if (!image.IsDownloading) return image.PixelWidth > 0 ? image : null;
-        image.DownloadCompleted += (_, _) => ready();
+        Observe(image, url, new WeakReference<Avatar>(owner));
         return null;
+    }
+
+    static void Observe(BitmapImage image, string url, WeakReference<Avatar> owner)
+    {
+        image.DownloadCompleted += Completed;
+        image.DownloadFailed += Failed;
+        image.DecodeFailed += Failed;
+
+        void Detach()
+        {
+            image.DownloadCompleted -= Completed;
+            image.DownloadFailed -= Failed;
+            image.DecodeFailed -= Failed;
+        }
+
+        void Completed(object? sender, EventArgs e)
+        {
+            Detach();
+            if (owner.TryGetTarget(out var avatar))
+                avatar.Dispatcher.BeginInvoke(() => avatar.ShowDownloaded(url, image));
+        }
+
+        void Failed(object? sender, EventArgs e)
+        {
+            Detach();
+            Cache.Forget(url, image);
+        }
     }
 }
 
@@ -133,9 +160,17 @@ public sealed class Avatar : FrameworkElement
         set => SetValue(DimmedProperty, value);
     }
 
-    void Load()
+    void Load() => Show(AvatarImages.Get(Source, this));
+
+    internal void ShowDownloaded(string url, BitmapImage image)
     {
-        Show(AvatarImages.Get(Source, () => Dispatcher.BeginInvoke(() => Show(AvatarImages.Get(Source, () => { })))));
+        if (url == Source && image.PixelWidth > 0) Show(image);
+    }
+
+    internal void ShowLocal(BitmapImage? image)
+    {
+        Source = null;
+        Show(image);
     }
 
     void Show(ImageSource? image)

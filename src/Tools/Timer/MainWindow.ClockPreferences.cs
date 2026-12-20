@@ -173,6 +173,20 @@ public partial class MainWindow
 
     void UpdateClockPreferenceTime(DateTime now)
     {
+        if (!LoadedPage(View.ClockSettings)) return;
+        if (_nextClockAlarm?.Due is { } due)
+        {
+            int minutes = Math.Max(0,(int)Math.Ceiling((due.LocalDateTime-now).TotalMinutes));
+            string remaining = minutes switch
+            {
+                0 => "сейчас",
+                < 60 => $"через {minutes} мин",
+                < 1440 => $"через {minutes/60} ч {minutes%60} мин",
+                _ => due.LocalDateTime.ToString("dddd, d MMMM",Russian)
+            };
+            NextAlarmSummary.Text = $"{FormatClockAlarm(TimeOnly.FromDateTime(due.LocalDateTime))}   ·   {remaining}";
+        }
+        else NextAlarmSummary.Text = "Нет активных будильников";
         ClockSettingsDateText.Text = now.ToString("dddd, d MMMM yyyy", Russian);
         ClockSettingsTimeText.Text = ClockTimeText(TimeOnly.FromDateTime(now), seconds: true);
     }
@@ -216,7 +230,11 @@ public partial class MainWindow
             _clockAlarmWarnings[alarm.Id] = due;
             string text = "В " + ClockTimeText(TimeOnly.FromDateTime(due.LocalDateTime));
             if (alarm.Label.Length > 0) text += " · " + alarm.Label;
-            Notify(Glyph.Bell, _orange, "Скоро будильник", text, key: "alarm-warning:" + alarm.Id,
+            Notify(Glyph.Bell, _orange, $"Будильник через {Math.Max(1,(int)Math.Ceiling((due-now).TotalMinutes))} мин", text, key: "alarm-warning:" + alarm.Id,
+                actionLabel:"+10 мин", open:()=>{
+                    if (_clockAlarms.Exists(a=>a.Id==alarm.Id && a.Due==due) && due>DateTimeOffset.Now)
+                        SetClockAlarmDue(alarm.Id,due.AddMinutes(10));
+                },
                 isRelevant: () => Settings.ClockAlarmNotice && due > DateTimeOffset.Now
                     && _clockAlarms.Exists(item => item.Id == alarm.Id && item.Due == due));
         }

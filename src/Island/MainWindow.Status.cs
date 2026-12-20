@@ -56,6 +56,8 @@ public partial class MainWindow
         bool hidden = !materialgram && Settings.HideFullscreen && !_pickingArea
             && !(Settings.DiscordInGames && ShowsVoice)
             && Native.TryGetForegroundFullscreen(_hwnd, out window, out screen);
+        _blockedDisplay = hidden ? screen : Rect.Empty;
+        hidden &= _displays.Length == 0 || screen.Contains(Home.Center);
         bool changed = hidden != _hiddenByFullscreen;
         if (!hidden) window = IntPtr.Zero;
         if (window != _fullscreenWindow)
@@ -83,7 +85,7 @@ public partial class MainWindow
             PillShape shape = ShapeOf(_revealedInFullscreen ? _view : View.Idle);
             double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
             show = InFullscreenRevealArea(_fullscreenScreen, Native.CursorPosition,
-                new Size(shape.Width, shape.Height), dpi, Settings.Scale / 100d, Settings.Gap, _revealedInFullscreen);
+                new Size(shape.Width, shape.Height), dpi, Settings.Scale / 100d, Settings.Gap, _revealedInFullscreen, _displays.Length > 0 ? Home.IslandCenter(dpi).X : null);
         }
         if (_revealedInFullscreen != show)
         {
@@ -105,10 +107,10 @@ public partial class MainWindow
     }
 
     internal static bool InFullscreenRevealArea(Rect screen, Point pointer, Size island, double dpi,
-        double islandScale, double gap, bool revealed)
+        double islandScale, double gap, bool revealed, double? anchorX = null)
     {
         if (screen.IsEmpty || !screen.Contains(pointer)) return false;
-        double middle = screen.Left + screen.Width / 2;
+        double middle = anchorX ?? screen.Left + screen.Width / 2;
         double halfWidth = (island.Width * islandScale / 2 + (revealed ? 52 : FullscreenEntryPadding)) * dpi;
         double depth = (revealed ? island.Height * islandScale + gap + 16 : FullscreenEntryDepth) * dpi;
         return Math.Abs(pointer.X - middle) <= halfWidth && pointer.Y - screen.Top <= depth;
@@ -169,11 +171,14 @@ public partial class MainWindow
         VolStretch.ScaleY = 1 - push / VolumeOvershoot * VolumeOvershootSquash;
     }
 
-    void ShowPlayerVolume(float level, bool muted, bool app)
+    void ShowPlayerVolume(float level, bool muted, bool app) =>
+        ShowPlayerControlFeedback(app ? Glyph.Note : VolIcon.Kind, VolumeLabel(level, muted));
+
+    void ShowPlayerControlFeedback(Glyph glyph, string label)
     {
         if (_view != View.MediaBig) return;
-        PlayerVolumeIcon.Kind = app ? Glyph.Note : VolIcon.Kind;
-        PlayerVolumeText.Text = VolumeLabel(level, muted);
+        PlayerVolumeIcon.Kind = glyph;
+        PlayerVolumeText.Text = label;
 
         bool animate = SystemParameters.ClientAreaAnimation;
         double opacity = PlayerVolume.Opacity;

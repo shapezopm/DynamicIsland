@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+<ItemGroup><Content Include="React-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+<Target Name="PublishIntelGlass" AfterTargets="Publish">
+  <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\BuildGpu.ps1&quot; -Destination &quot;$(PublishDir)GlassGpu.dll&quot;" />
+</Target>
+</Project>

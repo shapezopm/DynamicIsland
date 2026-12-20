@@ -26,8 +26,11 @@ static class CoverPalette
         bitmap.DecodePixelWidth = DecodeWidth;
         bitmap.StreamSource = data;
         bitmap.EndInit();
-        bitmap.Freeze();
-        return (bitmap, Extract(bitmap));
+        // BitmapImage keeps StreamSource (and its entire buffer) even with
+        // OnLoad. Retain only the decoded thumbnail, including during pauses.
+        var art = new WriteableBitmap(bitmap);
+        art.Freeze();
+        return (art, Extract(art));
     }
 
     public static Color[] Around(Color color) => [color, RotateHue(color, NeighborDegrees), RotateHue(color, -NeighborDegrees)];

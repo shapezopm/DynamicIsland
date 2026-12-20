@@ -1,4 +1,5 @@
-﻿using System.Windows;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using static DynamicIsland.Motion;
@@ -21,8 +22,22 @@ public partial class MainWindow
     }
 
     SystemSlot _nightLightSlot, _airplaneSlot;
+    readonly Spring _brightnessOvershoot = new(0, 420, 18);
+    readonly DelayedAction _brightnessOvershootTimeout;
+    readonly BrightnessCueGate _brightnessCues = new();
+    BrightnessKeyInput? _brightnessKeyInput;
+    BrightnessLimitEvents? _brightnessLimitEvents;
+    bool _brightnessMonitoringClosed;
     int? _brightness;
     bool _readingBrightness;
+    // Both consumers use the same serialized WMI reader. At most one poll and
+    // one shell batch can be outstanding, even when a laptop key is held.
+    readonly SemaphoreSlim _brightnessReaderLock = new(1, 1);
+    internal Func<int?> BrightnessReader { private get; set; } = Native.GetBrightness;
+    long _brightnessShellRevision;
+    bool _processingBrightnessShell;
+    (int? Before, bool AlreadyPushed)? _pendingBrightnessShell;
+    (BrightnessCueSource Source, int Level, long At)? _fallbackDuringShell;
     TimeSpan _nextBrightnessRead;
     string _systemDiag = "";
 
@@ -75,27 +90,186 @@ public partial class MainWindow
     // A slow WMI reply must not block animation or accumulate pending reads.
     async Task PollBrightness()
     {
-        if (_readingBrightness || _clock.Elapsed < _nextBrightnessRead) return;
+        if (_brightnessMonitoringClosed || _processingBrightnessShell || _readingBrightness || _clock.Elapsed < _nextBrightnessRead) return;
+        long revision = _brightnessShellRevision;
         _readingBrightness = true;
         int? reading;
-        try { reading = await Task.Run(Native.GetBrightness); }
+        try { reading = await ReadPanelBrightness(); }
         finally { _readingBrightness = false; }
-        if (reading is not int level)
+        if (_brightnessMonitoringClosed || revision != _brightnessShellRevision) return;
+        if (reading is not int level || level is < 0 or > 100)
         {
             _nextBrightnessRead = _clock.Elapsed + BrightnessRetryDelay;
             return;
         }
-        bool first = _brightness is null;
-        if (!first && level == _brightness) return;
+        AcceptPanelBrightness(level);
+    }
+
+    async Task<int?> ReadPanelBrightness()
+    {
+        await _brightnessReaderLock.WaitAsync();
+        try { return _brightnessMonitoringClosed ? null : await Task.Run(BrightnessReader); }
+        finally { _brightnessReaderLock.Release(); }
+    }
+
+    void AcceptPanelBrightness(int level)
+    {
+        bool firstReading = _brightness is null;
+        ApplyBrightnessReading(level);
+        if (firstReading && !AppProfile.Comparison && HwndSource.FromHwnd(_hwnd) is { } source)
+        {
+            _brightnessKeyInput = BrightnessKeyInput.TryAttach(source, OnBrightnessIncreaseInput);
+            _brightnessLimitEvents = new BrightnessLimitEvents(Dispatcher, OnBrightnessLimitNotification);
+        }
+    }
+
+    void ApplyBrightnessReading(int level)
+    {
+        level = Math.Clamp(level, 0, 100);
+        int? previous = _brightness;
+        if (level == previous) return;
+        bool first = previous is null;
         _brightness = level;
 
-        BrightText.Text = level + "%";
-        BrightFill.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeTrackWidth * Math.Clamp(level, 0, 100) / 100.0, Ms(first ? 0 : 140))
+        BrightText.Text = level.ToString(); // Compact HUD matches volume; artwork keeps the percent sign.
+        BrightFill.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeTrackWidth * level / 100.0, Ms(first ? 0 : 140))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         });
         if (first) return;
+        ShowBrightnessFeedback(level);
+
+        if (level == 100)
+        {
+            if (_brightnessCues.Accept(BrightnessCueSource.Reading, previous, level, Environment.TickCount64))
+                PushBrightnessBar();
+        }
+        else
+        {
+            _brightnessOvershootTimeout.Cancel();
+            ReleaseBrightnessOvershoot();
+        }
+    }
+
+    void OnBrightnessShellInput()
+    {
+        if (_brightnessMonitoringClosed) return;
+        ++_brightnessShellRevision;
+        _fallbackDuringShell = null;
+        _pendingBrightnessShell = (_brightness, _brightnessCues.BeginShell(Environment.TickCount64));
+        // Keep an already-visible bar open immediately, even with a slow driver.
+        if (_transientView == View.Brightness) ShowTransient(View.Brightness, VolumeHudSeconds);
+        if (!_processingBrightnessShell) _ = ProcessBrightnessShell();
+    }
+
+    async Task ProcessBrightnessShell()
+    {
+        _processingBrightnessShell = true;
+        try
+        {
+            while (!_brightnessMonitoringClosed && _pendingBrightnessShell is { } request)
+            {
+                _pendingBrightnessShell = null;
+                long requestRevision = _brightnessShellRevision;
+                // The notification describes an action, not an increase. Give the panel
+                // time to report a decrease from 100 before deciding to stretch right.
+                await Task.Delay(45);
+                if (_brightnessMonitoringClosed) return;
+                long sampleRevision = _brightnessShellRevision;
+                int? sample = await ReadPanelBrightness();
+                if (_brightnessMonitoringClosed) return;
+                if (sample is null or < 0 or > 100) { UseFallbackAfterShellMiss(requestRevision); continue; }
+                if (sample == 100 && request.Before == 100)
+                {
+                    await Task.Delay(65);
+                    if (_brightnessMonitoringClosed) return;
+                    sampleRevision = _brightnessShellRevision;
+                    sample = await ReadPanelBrightness();
+                    if (_brightnessMonitoringClosed) return;
+                    if (sample is null or < 0 or > 100) { UseFallbackAfterShellMiss(requestRevision); continue; }
+                }
+                // Do not commit an answer captured during a newer shell input.
+                // That input is already waiting and will obtain its own sample.
+                if (sampleRevision != _brightnessShellRevision) continue;
+                bool notify = _brightness == sample || _brightness is null;
+                AcceptPanelBrightness(sample.Value);
+                if (notify)
+                {
+                    ShowBrightnessFeedback(sample.Value);
+                    if (sample == 100 && request.Before == 100 && !request.AlreadyPushed)
+                        PushBrightnessBar();
+                }
+                if (requestRevision == _brightnessShellRevision) _fallbackDuringShell = null;
+                _brightnessCues.FinishShell(Environment.TickCount64);
+            }
+        }
+        catch (Exception ex) { App.Log(ex); }
+        finally { _processingBrightnessShell = false; }
+    }
+
+    void UseFallbackAfterShellMiss(long revision)
+    {
+        if (revision != _brightnessShellRevision || _fallbackDuringShell is not { } evidence) return;
+        _fallbackDuringShell = null;
+        long now = Environment.TickCount64;
+        if (now - evidence.At > 300 || !_brightnessCues.AcceptAfterShellMiss(evidence.Source, _brightness, evidence.Level, now)) return;
+        ShowBrightnessFeedback(evidence.Level);
+        PushBrightnessBar();
+    }
+
+    void OnBrightnessIncreaseInput() => ShowBrightnessLimitCue(BrightnessCueSource.Hid, 100);
+
+    // Some drivers notify at the cap without exposing a consumer HID key. A WMI
+    // notification reports a level, never the originating key or direction.
+    void OnBrightnessLimitNotification(int level) => ShowBrightnessLimitCue(BrightnessCueSource.Notification, level);
+
+    void ShowBrightnessLimitCue(BrightnessCueSource source, int level)
+    {
+        if (_brightnessMonitoringClosed) return;
+        long now = Environment.TickCount64;
+        if (_processingBrightnessShell)
+        {
+            if (level == 100) _fallbackDuringShell = (source, level, now);
+            return;
+        }
+        if (!_brightnessCues.Accept(source, _brightness, level, now)) return;
+        ShowBrightnessFeedback(level);
+        PushBrightnessBar();
+    }
+
+    void ShowBrightnessFeedback(int level)
+    {
         ShowTransient(View.Brightness, VolumeHudSeconds);
+        ShowPlayerControlFeedback(Glyph.Sun, level + "%");
+    }
+
+    void StopBrightnessMonitoring()
+    {
+        _brightnessMonitoringClosed = true;
+        _pendingBrightnessShell = null;
+        _brightnessLimitEvents?.Dispose();
+        _brightnessKeyInput?.Dispose();
+    }
+
+    void PushBrightnessBar()
+    {
+        _brightnessOvershoot.Target = VolumeOvershoot;
+        _brightnessOvershootTimeout.Start(OvershootHold);
+        StartShapeLoop();
+    }
+
+    void ReleaseBrightnessOvershoot()
+    {
+        if (_brightnessOvershoot.Target == 0) return;
+        _brightnessOvershoot.Target = 0;
+        StartShapeLoop();
+    }
+
+    void StretchBrightnessBar()
+    {
+        double push = Math.Max(_brightnessOvershoot.Value, -VolumeOvershoot);
+        BrightStretch.ScaleX = 1 + push / VolumeTrackWidth;
+        BrightStretch.ScaleY = 1 - push / VolumeOvershoot * VolumeOvershootSquash;
     }
 
     void ShowSystemToggle(Glyph icon, string title, bool on)

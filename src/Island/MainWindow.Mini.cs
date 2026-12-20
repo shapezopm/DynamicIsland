@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
@@ -49,7 +49,7 @@ public partial class MainWindow
 
     void SyncMiniBubble(WeatherService.Report? weather)
     {
-        bool wantWeather = Settings.MiniComponents.HasFlag(MiniComponent.Weather);
+        bool wantWeather = !MovedAway(Role.Weather) && Settings.MiniComponents.HasFlag(MiniComponent.Weather);
         bool separateWeather = wantWeather && Settings.MiniWeatherSeparate && weather is not null;
         BubbleWeather.Visibility = separateWeather ? Visibility.Visible : Visibility.Collapsed;
         BubbleShelfCount.Visibility = Settings.ShelfEnabled && _shelf.Items.Count > 0 && !_shelfBubbleHidden ? Visibility.Visible : Visibility.Collapsed;
@@ -78,13 +78,12 @@ public partial class MainWindow
             clockParts &= MiniComponent.Hours | MiniComponent.Minutes | MiniComponent.Seconds;
             if (clockParts == 0) clockParts = MiniComponent.Hours | MiniComponent.Minutes;
         }
-        MiniSettingsState.Text = parts != 0 ? "Вкл" : "Выкл";
-        string clock = MiniClockText(now, clockParts);
+        string clock = !FullscreenClock && MovedAway(Role.Clock) ? "" : MiniClockText(now, clockParts);
         IdleClock.Text = clock;
         IdleClock.Visibility = clock.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         IdleWeekday.Text = Russian.TextInfo.ToTitleCase(now.ToString("ddd", Russian));
         IdleWeekday.Visibility = !FullscreenClock && parts.HasFlag(MiniComponent.Weekday) ? Visibility.Visible : Visibility.Collapsed;
-        bool wantWeather = parts.HasFlag(MiniComponent.Weather);
+        bool wantWeather = !MovedAway(Role.Weather) && parts.HasFlag(MiniComponent.Weather);
         bool showWeather = !FullscreenClock && wantWeather && !Settings.MiniWeatherSeparate && weather is not null;
         bool weatherInBubble = wantWeather && Settings.MiniWeatherSeparate && weather is not null;
         bool bubbleChanged = _miniWeatherInBubble != weatherInBubble;
@@ -118,6 +117,7 @@ public partial class MainWindow
             if (_view == View.Idle) UpdateTargets();
         }
 
+        if (!LoadedPage(View.MiniSettings)) return;
         MiniHours.IsChecked = parts.HasFlag(MiniComponent.Hours);
         MiniMinutes.IsChecked = parts.HasFlag(MiniComponent.Minutes);
         MiniSeconds.IsChecked = parts.HasFlag(MiniComponent.Seconds);

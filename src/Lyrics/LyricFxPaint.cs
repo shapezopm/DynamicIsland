@@ -23,8 +23,11 @@ static class LyricFxPaint
             accent.ScG + (1 - accent.ScG) * mix, accent.ScB + (1 - accent.ScB) * mix);
     }
 
+    public static Color LetterColor(Color accent, double shade) =>
+        shade <= 0 ? Colors.White : Lerp(Colors.White, accent, shade);
+
     public static Brush LetterBrush(Color accent, double shade) =>
-        shade <= 0 ? Brushes.White : new SolidColorBrush(Lerp(Colors.White, accent, shade));
+        shade <= 0 ? Brushes.White : new SolidColorBrush(LetterColor(accent, shade));
 
     static Color Lerp(Color from, Color to, double t) => Color.FromRgb(
         (byte)(from.R + (to.R - from.R) * t),

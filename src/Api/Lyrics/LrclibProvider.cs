@@ -279,7 +279,7 @@ internal sealed class LrclibProvider : IProgressiveLyricsProvider
 
             Stream stream = await response.Content.ReadAsStreamAsync(requestToken.Token).ConfigureAwait(false);
             await using var streamLifetime = stream.ConfigureAwait(false);
-            using var body = new MemoryStream();
+            using var body = new MemoryStream((int)(response.Content.Headers.ContentLength ?? 0));
             byte[] buffer = new byte[8192];
             while (true)
             {

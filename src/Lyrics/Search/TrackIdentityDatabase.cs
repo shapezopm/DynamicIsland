@@ -5,7 +5,7 @@ namespace DynamicIsland;
 
 internal sealed class TrackIdentityDatabase(string? directory = null) : ITrackIdentityCatalogue
 {
-    readonly string _directory = directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "TrackIdentity");
+    readonly string _directory = directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppProfile.Name, "TrackIdentity");
 
     public TrackIdentity? FindTrack(TrackSnapshot track)
     {

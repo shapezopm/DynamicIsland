@@ -222,14 +222,45 @@ public sealed class Equalizer : FrameworkElement
         }
     }
 
+    // Reuse the player's renderers, without a separate animation loop per glass tile.
+    static readonly DrawingGroup?[] Miniatures = new DrawingGroup?[3];
+    internal static void DrawMiniature(DrawingContext dc, double x, double y, bool dots, bool prism)
+    {
+        int kind = prism ? 2 : dots ? 1 : 0;
+        if (Miniatures[kind] is not { } drawing)
+        {
+            drawing = new DrawingGroup();
+            var eq = new Equalizer();
+            using (var ctx = drawing.Open())
+            {
+                if (prism)
+                {
+                    eq.DrawPrism(ctx, Colors.White, 26, 22);
+                }
+                else for (int i = 0; i < 5; i++)
+                {
+                    double left = 2.5 + 4.5 * i;
+                    eq._levels[i] = Math.Abs(i-2) switch { 0 => .96, 1 => .63, _ => .28 };
+                    if (dots) eq.DrawDots(ctx, Colors.White, left, 22, eq._levels[i], 1);
+                    else eq.DrawBar(ctx, Colors.White, left, 22, eq._levels[i], 1);
+                }
+            }
+            drawing.Freeze();
+            Miniatures[kind] = drawing;
+        }
+        dc.PushTransform(new MatrixTransform(.5,0,0,.5,x-6.5,y-5.5));
+        dc.DrawDrawing(drawing);
+        dc.Pop();
+    }
+
     void DrawPrism(DrawingContext dc, Color fill, double width, double height)
     {
         int count = Math.Min(9, _levels.Length);
         if (count < 2) return;
         double step = (width - 4) / (count - 1), middle = height / 2;
         double amplitude = (height - 3) * .85;
-        var upper = new Point[count];
-        var lower = new Point[count];
+        Span<Point> upper = stackalloc Point[count];
+        Span<Point> lower = stackalloc Point[count];
         for (int i = 0; i < count; i++)
         {
             double x = 2 + i * step;
@@ -241,15 +272,16 @@ public sealed class Equalizer : FrameworkElement
         using (var path = geometry.Open())
         {
             path.BeginFigure(upper[0], true, true);
-            foreach (var point in upper.Skip(1)) path.LineTo(point, true, false);
-            foreach (var point in lower.Reverse()) path.LineTo(point, true, false);
+            for (int i = 1; i < count; i++) path.LineTo(upper[i], true, false);
+            for (int i = count - 1; i >= 0; i--) path.LineTo(lower[i], true, false);
         }
         geometry.Freeze();
-        dc.DrawGeometry(_shades.Of(fill, .16), new Pen(_shades.Of(fill, .9), Math.Max(1, height * .052)), geometry);
+        double thickness = Math.Max(1, height * .052);
+        dc.DrawGeometry(_shades.Of(fill, .16), _shades.Stroke(fill, .9, thickness), geometry);
         for (int i = 0; i < count - 1; i++)
         {
             double strength = .25 + Math.Max(_levels[_barOfBand[i]], _levels[_barOfBand[i + 1]]) * .65;
-            dc.DrawLine(new Pen(_shades.Of(fill, strength), Math.Max(1, height * .052)), upper[i], lower[i + 1]);
+            dc.DrawLine(_shades.Stroke(fill, strength, thickness), upper[i], lower[i + 1]);
         }
     }
 

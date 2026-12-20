@@ -11,7 +11,6 @@ public sealed class Lyric : FrameworkElement
 {
     const double FontSize = 14, LineHeight = 18;
     const int MaxLines = 2;
-    const double SweepEdge = 26;
     const double RowEdgeSlack = 0.5;
     const double PartedRowSlack = 4;
     const double PartingPointerMargin = 28;
@@ -25,7 +24,6 @@ public sealed class Lyric : FrameworkElement
     const double BreathSeconds = 1.8;
 
     static readonly Stopwatch Clock = Stopwatch.StartNew();
-    static readonly double[] MaskOffsets = [0, 0, 1, 1];
 
     public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
         nameof(Progress), typeof(double), typeof(Lyric), new FrameworkPropertyMetadata(0.0, (d, _) => ((Lyric)d).UpdateProgress()));
@@ -39,14 +37,50 @@ public sealed class Lyric : FrameworkElement
     readonly SolidColorBrush[] _dots = [];
     readonly ScaleTransform _breath = new(1, 1);
     FormattedText? _text;
-    double[] _rowWidths = [];
-    LinearGradientBrush[] _masks = [];
+    int _rowCount;
+    LyricSweep? _sweep;
     Parting? _parting;
     FormattedText[] _letters = [];
     Point[] _letterOrigins = [];
     int[] _letterRows = [];
     double[] _letterCenters = [];
-    int[] _letterSteps = [];
+    // Keep glyphs only for the current animation. Brush and position can
+    // change without formatting text or allocating a Transform on every tick.
+    sealed class LetterInk
+    {
+        internal readonly SolidColorBrush Fill = new(Colors.White);
+        internal readonly TranslateTransform Shift = new();
+        internal readonly DrawingGroup Text;
+        internal DrawingGroup? Halo;
+        internal int Shade;
+
+        internal LetterInk(FormattedText letter) => Text = PaintLetter(letter, Fill);
+    }
+
+    LetterInk?[] _ink = [];
+
+    static DrawingGroup PaintLetter(FormattedText letter, Brush brush)
+    {
+        letter.SetForegroundBrush(brush);
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open()) context.DrawText(letter, new Point());
+        if (brush.IsFrozen) drawing.Freeze();
+        return drawing;
+    }
+
+    void ClearInk() => _ink = [];
+
+    void ReleaseParting()
+    {
+        _parting = null;
+        _partingReady = _partMoving = false;
+        _letters = [];
+        _letterOrigins = [];
+        _letterRows = [];
+        _letterCenters = [];
+        ClearInk();
+    }
+
     bool _partMoving;
     bool _partingQueued, _partingReady;
     bool _current, _active;
@@ -70,6 +104,7 @@ public sealed class Lyric : FrameworkElement
         if (_current == current && _active == active) return;
         _current = current;
         _active = active;
+        if (!EffectVisible) ClearInk();
         InvalidateVisual();
     }
 
@@ -97,6 +132,8 @@ public sealed class Lyric : FrameworkElement
     {
         BeginAnimation(HoldLevelProperty, null);
         _hold = false;
+        if (!_current && !_partMoving && _parting?.SettledAt(null) == true) ReleaseParting();
+        else if (!EffectVisible) ClearInk();
         InvalidateVisual();
     }
 
@@ -144,50 +181,38 @@ public sealed class Lyric : FrameworkElement
         };
 
         int rows = Math.Clamp((int)Math.Round(_text.Height / LineHeight), 1, MaxLines);
-        _rowWidths = new double[rows];
-        _masks = new LinearGradientBrush[rows];
-        if (_text.BuildHighlightGeometry(new Point()) is { } boxes)
-        {
-            Rect bounds = boxes.Bounds;
-            foreach (Point point in boxes.GetFlattenedPathGeometry().Figures.SelectMany(figure => figure.Points()))
-            {
-                if (point.Y < bounds.Top + RowEdgeSlack) _rowWidths[0] = Math.Max(_rowWidths[0], point.X);
-                if (point.Y > bounds.Bottom - RowEdgeSlack) _rowWidths[^1] = Math.Max(_rowWidths[^1], point.X);
-            }
-        }
-        for (int i = 0; i < rows; i++)
-        {
-            _masks[i] = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, EndPoint = new Point(Math.Max(width, 1), 0) };
-            foreach (double offset in MaskOffsets) _masks[i].GradientStops.Add(new GradientStop(Colors.Black, offset));
-        }
-        _parting = null;
-        _partingReady = _partMoving = false;
+        _rowCount = rows;
+        _sweep = null;
+        ReleaseParting();
         UpdateFill();
         return new Size(width, rows * LineHeight);
     }
 
-    public bool Part(Point? pointer, double dt, bool animate)
+    public bool Part(Point? pointer, double dt)
     {
-        // Перелив перерисовывается по прогрессу. Кадры нужны только для движущихся эффектов.
-        bool living = animate && TextEffect == LyricFx.Glow && !_wordless && _active;
         if (_parting == null)
         {
             if (pointer is { } at && at.Y >= -PartingPointerMargin && at.Y <= ActualHeight + PartingPointerMargin
                 && at.X >= -PartingPointerMargin && at.X <= ActualWidth + PartingPointerMargin)
                 QueuePartingPreparation();
-            if (living) InvalidateVisual();
-            return living;
+            return _partingQueued && pointer.HasValue;
         }
 
         bool moving = _parting.Advance(pointer, dt);
-        if (moving || _partMoving || living) InvalidateVisual();
+        if (moving || _partMoving) InvalidateVisual();
         _partMoving = moving;
-        return moving || living;
+        if (!moving && pointer == null && !_current && !_hold)
+        {
+            ReleaseParting();
+            InvalidateVisual();
+        }
+        return moving;
     }
 
     internal void StopParting()
     {
         if (_parting?.Reset() == true) InvalidateVisual();
+        if (!EffectVisible) ClearInk();
         _partMoving = false;
     }
 
@@ -202,13 +227,14 @@ public sealed class Lyric : FrameworkElement
             _partingReady = true;
             var face = new Typeface((FontFamily)GetValue(TextElement.FontFamilyProperty), FontStyles.Normal,
                 FontWeights.SemiBold, FontStretches.Normal);
-            PrepareParting(face, text.MaxTextWidth, _rowWidths.Length);
+            PrepareParting(face, text.MaxTextWidth, _rowCount);
             if (_parting is not null) InvalidateVisual();
         });
     }
 
     void PrepareParting(Typeface face, double width, int rows)
     {
+        ClearInk();
         _parting = null;
         if (_words.Any(letter => letter is >= FirstJoinedLetter and <= LastJoinedLetter)) return;
 
@@ -227,12 +253,13 @@ public sealed class Lyric : FrameworkElement
         var middles = new List<Point>();
         var centers = new List<double>();
         // Центры букв — в тех же единицах, что и фронт заливки (UpdateFill), то есть по всей ширине строк.
+        double[] widths = _sweep?.Widths ?? LyricSweep.MeasureWidths(_text!, rows, false);
         var rowStarts = new double[rows];
         double advance = 0;
         for (int r = 0; r < rows; r++)
         {
             rowStarts[r] = advance;
-            advance += _rowWidths[r] + SweepEdge;
+            advance += widths[r] + LyricSweep.Edge;
         }
         double sweep = Math.Max(1e-6, advance);
         for (int i = 0; i < starts.Length; i++)
@@ -253,7 +280,6 @@ public sealed class Lyric : FrameworkElement
         _letterOrigins = [.. origins];
         _letterRows = [.. rowsOf];
         _letterCenters = [.. centers];
-        _letterSteps = Enumerable.Repeat(-1, _letters.Length).ToArray();
         _parting = new Parting([.. middles]);
         _partMoving = false;
     }
@@ -261,7 +287,9 @@ public sealed class Lyric : FrameworkElement
     void UpdateProgress()
     {
         UpdateFill();
-        if (TextEffect == LyricFx.Shimmer && EffectVisible) InvalidateVisual();
+        // Both effects depend on the sung fraction. The seek loop already
+        // advances it, so stationary text needs no second per-frame callback.
+        if (TextEffect != LyricFx.Off && EffectVisible) InvalidateVisual();
     }
 
     void UpdateFill()
@@ -272,18 +300,14 @@ public sealed class Lyric : FrameworkElement
             return;
         }
 
-        double width = _masks.Length > 0 ? _masks[0].EndPoint.X : 0;
-        Color unsung = Colors.Black.WithAlpha(Math.Clamp(Unsung, 0, 1));
-        double at = Math.Clamp(Progress, 0, 1) * (_rowWidths.Sum() + SweepEdge * _rowWidths.Length);
-        for (int i = 0; i < _masks.Length; i++)
+        if (_text == null || Unsung >= 1)
         {
-            double from = Math.Clamp(at, 0, _rowWidths[i] + SweepEdge) - SweepEdge;
-            at -= _rowWidths[i] + SweepEdge;
-            GradientStopCollection stops = _masks[i].GradientStops;
-            stops[1].Offset = Math.Clamp(from / width, 0, 1);
-            stops[2].Offset = Math.Clamp((from + SweepEdge) / width, 0, 1);
-            stops[2].Color = stops[3].Color = unsung;
+            _sweep = null;
+            return;
         }
+
+        _sweep ??= new LyricSweep(_text, _rowCount, false);
+        _sweep.Update(Progress, Unsung);
     }
 
     void UpdateDots()
@@ -328,21 +352,21 @@ public sealed class Lyric : FrameworkElement
             {
                 _paintAccent = accent;
                 _textAccent = LyricFxPaint.ReadablePlayerAccent(accent);
-                Array.Fill(_letterSteps, -1);
                 _glowBrush = null;
+                ClearInk();
             }
         }
-        if (Unsung >= 1)
+        if (_sweep is null)
         {
             DrawRow(dc, text, null);
             return;
         }
 
         double slack = _parting == null ? 0 : PartedRowSlack;
-        for (int i = 0; i < _masks.Length; i++)
+        for (int i = 0; i < _sweep.Masks.Length; i++)
         {
             dc.PushClip(new RectangleGeometry(new Rect(0, i * LineHeight - slack, ActualWidth, LineHeight + 2 * slack)));
-            dc.PushOpacityMask(_masks[i]);
+            dc.PushOpacityMask(_sweep.Masks[i]);
             DrawRow(dc, text, i);
             dc.Pop();
             dc.Pop();
@@ -362,19 +386,35 @@ public sealed class Lyric : FrameworkElement
             if (row != null && _letterRows[i] != row) continue;
             LyricFxFrame frame = Frame(i);
             Point at = _letterOrigins[i] + _parting[i] + new Vector(frame.X, frame.Y);
+            if (!EffectVisible && !_partMoving)
+            {
+                _letters[i].SetForegroundBrush(Brushes.White);
+                dc.DrawText(_letters[i], at);
+                continue;
+            }
+
+            if (_ink.Length == 0) _ink = new LetterInk?[_letters.Length];
+            var ink = _ink[i] ??= new LetterInk(_letters[i]);
+            if (ink.Shift.X != at.X) ink.Shift.X = at.X;
+            if (ink.Shift.Y != at.Y) ink.Shift.Y = at.Y;
             if (frame.Glow > 0)
             {
-                DrawGlow(dc, _letters[i], at, frame.Glow);
-                _letterSteps[i] = -1;
+                ink.Halo ??= PaintLetter(_letters[i], _glowBrush ??= Frozen(Accent()));
+                dc.PushOpacity(frame.Glow * GlowOpacity);
+                dc.PushTransform(ink.Shift);
+                dc.DrawDrawing(ink.Halo);
+                dc.Pop();
+                dc.Pop();
             }
-            // Кисть меняется только при смене заметного шага перелива, а не на каждом кадре.
             int step = (int)Math.Round(frame.Shade * ShadeSteps);
-            if (step != _letterSteps[i])
+            if (step != ink.Shade)
             {
-                _letterSteps[i] = step;
-                _letters[i].SetForegroundBrush(LetterBrush(step / (double)ShadeSteps));
+                ink.Shade = step;
+                ink.Fill.Color = LyricFxPaint.LetterColor(_textAccent, step / (double)ShadeSteps);
             }
-            dc.DrawText(_letters[i], at);
+            dc.PushTransform(ink.Shift);
+            dc.DrawDrawing(ink.Text);
+            dc.Pop();
             if (frame.Spark > 0) DrawSpark(dc, at + new Vector(_letters[i].Width / 2, -frame.SparkRise - 2), frame.Spark);
         }
     }
@@ -402,14 +442,6 @@ public sealed class Lyric : FrameworkElement
         if (TextEffect == LyricFx.Off || !live || index >= _letterCenters.Length) return default;
         LyricFxLetter letter = LyricFxPlan.Letter(Math.Clamp(Progress, 0, 1), _letterCenters[index], _letterCenters.Length, Tempo, index);
         return Fade(LyricFxPlan.Sample(TextEffect, EffectStrength, Clock.Elapsed.TotalSeconds, letter, live));
-    }
-
-    void DrawGlow(DrawingContext dc, FormattedText letter, Point at, double amount)
-    {
-        letter.SetForegroundBrush(_glowBrush ??= Frozen(Accent()));
-        dc.PushOpacity(amount * GlowOpacity);
-        dc.DrawText(letter, at);
-        dc.Pop();
     }
 
     static void DrawSpark(DrawingContext dc, Point at, double alpha)

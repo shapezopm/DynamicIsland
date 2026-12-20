@@ -45,7 +45,8 @@ public partial class MainWindow
         EndCoverPress();
         StirLyrics();
         UpdateTargets();
-        if (_panel != Panel.None && _view != View.Message && !_weatherGesture.Active && _weatherPan is null) _collapseTimeout.Start(CollapseDelay);
+        if (_panel != Panel.None && _view != View.Message && !_weatherGesture.Active && _weatherPan is null)
+            _collapseTimeout.Start(CollapseDelay);
     }
 
     void Window_ContextMenuOpening(object sender, ContextMenuEventArgs e) => e.Handled = true;
@@ -230,6 +231,8 @@ public partial class MainWindow
             return;
         }
         if (_ringing || _panel != Panel.None) SelectPanel(Panel.None);
+        else if (_view == View.Volume) SelectPanel(Panel.Mixer);
+        else if (_view == View.Activity) SelectPanel(Panel.Activities);
         else SelectPanel(FullscreenClock || CallMediaPrimary || !ShowsVoice && IsMediaActive ? Panel.Player
             : ShowsVoice ? Panel.Voice : _obs.Recording ? Panel.Record : CompactClockPanel(CompactClockView()));
         UpdateView();
@@ -340,7 +343,9 @@ public partial class MainWindow
         bool up = e.Delta > 0;
         int step = up ? 1 : -1;
         e.Handled = true;
+        if (_view is View.Karaoke or View.Mixer or View.Activities || _view == View.Flex && ScreenPicker.IsVisible) { e.Handled=false;return; }
         if (Native.IsCtrlDown) SwitchSource(-step);
+
         else if (_view == View.Weather)
         {
             if (!_weatherWebPane && WeatherStrip.IsMouseOver)

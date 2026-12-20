@@ -10,6 +10,7 @@ enum Backdrop
     Matrix = 1,
     Stars = 2,
     MatrixAndStars = Matrix | Stars,
+    Aurora = 4,
 }
 
 enum LyricChange
@@ -83,16 +84,54 @@ enum DiscordMusicState
     Normal = 2,
 }
 
+enum IslandMode { Normal, Game, Economy }
+
 static partial class Settings
 {
-    const string Key = @"Software\DynamicIsland";
+    static IslandMode _mode = ResolveMode(Read(nameof(Mode), -1),
+        ReadSwitch(nameof(GameMode), false), ReadSwitch(nameof(Economy), false));
+    internal static IslandMode ResolveMode(int value, bool game, bool economy) =>
+        Enum.IsDefined((IslandMode)value) ? (IslandMode)value :
+        game ? IslandMode.Game : economy ? IslandMode.Economy : IslandMode.Normal;
+    internal static IslandMode Mode
+    {
+        get => _mode;
+        set => Write(nameof(Mode), (int)(_mode = value));
+    }
+    internal static bool GameMode => Mode == IslandMode.Game;
+    internal static bool Economy => Mode == IslandMode.Economy;
+    internal static bool GlassEnabled => Glass && !GameMode;
+    static bool _autoUpdate = ReadSwitch(nameof(AutoUpdate), false);
+    internal static bool AutoUpdate { get => _autoUpdate; set => Write(nameof(AutoUpdate), _autoUpdate = value); }
+    internal static bool TrackOperations => Activities && !GameMode;
+
+    static bool _activities = ReadSwitch(nameof(Activities), false), _autoHide = ReadSwitch(nameof(AutoHide), false);
+    internal static bool Activities { get => _activities; set => Write(nameof(Activities), _activities = value); }
+    internal static bool AutoHide { get => _autoHide; set => Write(nameof(AutoHide), _autoHide = value); }
+    static bool _karaokeMd3=ReadSwitch(nameof(KaraokeMd3),true);
+    internal static bool KaraokeMd3 { get=>_karaokeMd3; set=>Write(nameof(KaraokeMd3),_karaokeMd3=value); }
+    static bool _karaokeProgress = ReadSwitch(nameof(KaraokeProgress),true);
+    internal static bool KaraokeProgress { get => _karaokeProgress; set => Write(nameof(KaraokeProgress),_karaokeProgress=value); }
+    static bool _alerts = ReadSwitch(nameof(Alerts),true);
+    internal static bool Alerts { get => _alerts; set => Write(nameof(Alerts),_alerts=value); }
+    static bool _miniProgress = ReadSwitch(nameof(MiniProgress), true);
+    internal static bool MiniProgress { get => _miniProgress; set => Write(nameof(MiniProgress), _miniProgress = value); }
+    internal static string[] HiddenChannels { get => Read<string[]>(nameof(HiddenChannels), []); set => Write(nameof(HiddenChannels),value,RegistryValueKind.MultiString); }
+    internal static string Display = Read(nameof(Display), "");
+    static bool _transparentGlass = ReadSwitch(nameof(TransparentGlass), false);
+    internal static bool TransparentGlass { get => _transparentGlass; set => Write(nameof(TransparentGlass), _transparentGlass = value); }
+    static bool _liquidGlass = ReadSwitch(nameof(LiquidGlass), ReadSwitch("Smoke", false));
+    internal static bool LiquidGlass { get => _liquidGlass; set => Write(nameof(LiquidGlass), _liquidGlass = value); }
+    internal static void SaveDisplay() => Write(nameof(Display), Display, RegistryValueKind.String);
+
+    const string MainKey = @"Software\DynamicIsland";
 
     internal static string PlayerLayout => Read(nameof(PlayerLayout), "");
     const int MinScale = 85, MaxScale = 130, MaxGap = 24;
     const int DefaultScale = 100, DefaultGap = 8;
 
     static bool _lyrics = ReadSwitch(nameof(Lyrics)), _lyricEffects = ReadSwitch(nameof(LyricEffects));
-    static bool _network = ReadSwitch(nameof(Network)), _hideFullscreen = ReadSwitch(nameof(HideFullscreen));
+    static bool _hideFullscreen = ReadSwitch(nameof(HideFullscreen));
     static bool _rim = ReadSwitch(nameof(Rim)), _appVolume = ReadSwitch(nameof(AppVolume));
     static bool _weather = ReadSwitch(nameof(Weather));
     static bool _shelfEnabled = ReadSwitch(nameof(ShelfEnabled));
@@ -121,7 +160,7 @@ static partial class Settings
         Read(nameof(SeekTrackHover), ReadSwitch("SeekGlowOn", true) ? (int)TrackShapeHover.Glow : (int)TrackShapeHover.None),
         0, (int)(TrackShapeHover.Glow | TrackShapeHover.Relief));
     static bool _glass = ReadSwitch(nameof(Glass), false);
-    static Backdrop _backdrop = (Backdrop)Math.Clamp(Read(nameof(Backdrop), 0), 0, (int)Backdrop.MatrixAndStars);
+    static Backdrop _backdrop = (Backdrop)Math.Clamp(Read(nameof(Backdrop), 0), 0, (int)Backdrop.Aurora);
     static LyricChange _lyricChange = (LyricChange)Math.Clamp(Read(nameof(LyricChange), (int)LyricChange.Wave), 0, (int)LyricChange.Drum);
     // «Эффекты текста»: выключено по умолчанию. Новый ключ: старые номера стилей здесь не совпадают с новыми.
     static LyricFx _textEffect = ReadTextEffect();
@@ -150,10 +189,11 @@ static partial class Settings
         set => Write(nameof(Dots), _dots = value);
     }
 
+    static bool _prism = ReadSwitch(nameof(Prism));
     public static bool Prism
     {
-        get => ReadSwitch(nameof(Prism));
-        set => Write(nameof(Prism), value);
+        get => _prism;
+        set => Write(nameof(Prism), _prism = value);
     }
 
     public static bool SeekWave
@@ -303,12 +343,6 @@ static partial class Settings
     {
         get => _appVolume;
         set => Write(nameof(AppVolume), _appVolume = value);
-    }
-
-    public static bool Network
-    {
-        get => _network;
-        set => Write(nameof(Network), _network = value);
     }
 
     public static bool Weather
@@ -475,8 +509,11 @@ static partial class Settings
     {
         try
         {
-            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(Key);
-            return key?.GetValue(name) is T value ? value : fallback;
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(AppProfile.SettingsKey);
+            if (key?.GetValue(name) is T value) return value;
+            if (!AppProfile.Comparison) return fallback;
+            using RegistryKey? main = Registry.CurrentUser.OpenSubKey(MainKey);
+            return main?.GetValue(name) is T original ? original : fallback;
         }
         catch
         {
@@ -492,7 +529,7 @@ static partial class Settings
     {
         try
         {
-            using RegistryKey key = Registry.CurrentUser.CreateSubKey(Key);
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(AppProfile.SettingsKey);
             key.SetValue(name, value, kind);
         }
         catch (Exception ex)

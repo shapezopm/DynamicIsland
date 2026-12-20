@@ -49,7 +49,13 @@ public partial class MainWindow
 
     void InitClockTools()
     {
-        InitClockPreferences();
+        ReadAlarms();
+        RefreshClockAlarmSchedule();
+        RefreshClockStopwatch();
+    }
+
+    void WireAlarmPage()
+    {
         ClockAlarmListPage.RenderTransform = CreateViewTransforms();
         ClockAlarmEditor.RenderTransform = CreateViewTransforms();
         EnableClockEdgeScroll(ClockAlarmList, ClockAlarmRows);
@@ -60,6 +66,10 @@ public partial class MainWindow
         };
         ClockAlarmRepeatPage.RenderTransform = CreateViewTransforms();
         ClockAlarmTonePage.RenderTransform = CreateViewTransforms();
+    }
+
+    void ReadAlarms()
+    {
         try
         {
             _clockAlarms = JsonSerializer.Deserialize<List<ClockAlarm>>(Settings.ClockAlarms)?
@@ -73,14 +83,11 @@ public partial class MainWindow
                 }).ToList() ?? [];
         }
         catch (JsonException ex) { App.Log(ex); }
-
-        RefreshClockAlarmRows();
-        RefreshClockStopwatch();
     }
 
     void EnableClockEdgeScroll(ScrollViewer viewer, RowList rows)
     {
-        bool alarmList = viewer == ClockAlarmList;
+        bool alarmList = LoadedPage(View.ClockAlarm) && viewer == ClockAlarmList;
         double fade = alarmList ? 0.08 : 0.11;
         Color edge = Color.FromArgb(alarmList ? (byte)72 : (byte)85, 0, 0, 0);
         var mask = new LinearGradientBrush
@@ -607,6 +614,7 @@ public partial class MainWindow
         _nextClockAlarm = _clockAlarms.Where(alarm => alarm.Due is not null).MinBy(alarm => alarm.Due);
         ArmClockAlarmWake();
         UpdateCompactAlarm();
+        if (!LoadedPage(View.ClockAlarm)) return;
         ClockAlarmNew.IsEnabled = _clockAlarms.Count < MaxClockAlarms;
         ClockAlarmNew.Opacity = ClockAlarmNew.IsEnabled ? 1 : 0.42;
     }
@@ -785,6 +793,7 @@ public partial class MainWindow
         _alarm.Ring(alarm.Tone, Settings.ClockAlarmFadeIn);
         EnqueueNotification(View.ClockAlarmAlert, ClockAlarmAlertSeconds, () =>
         {
+            AlarmHeading.Text = alarm.Label.Length == 0 ? "БУДИЛЬНИК" : "БУДИЛЬНИК  ·  " + FormatClockAlarm(alarm.Time);
             ClockAlarmAlertTitle.Text = alarm.Label.Length == 0
                 ? FormatClockAlarm(alarm.Time)
                 : alarm.Label;

@@ -399,7 +399,7 @@ sealed class MediaService
                     LogPick(sessions, pinned);
                     return pinned;
                 }
-                if (!retainMissing) _pinned = null;
+                if (!retainMissing) { _pinned = null; }
             }
 
             Session? current = _manager.GetCurrentSession();
@@ -699,7 +699,8 @@ sealed class MediaService
         {
             using var source = await thumbnail.OpenReadAsync();
             using var stream = source.AsStreamForRead();
-            using var buffer = new MemoryStream();
+            // Avoid repeatedly doubling large arrays for normal session art.
+            using var buffer = new MemoryStream((int)Math.Min(source.Size, 4UL * 1024 * 1024));
             await stream.CopyToAsync(buffer);
             if (buffer.Length == 0)
             {

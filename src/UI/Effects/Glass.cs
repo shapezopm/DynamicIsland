@@ -12,6 +12,7 @@ sealed class Glass
     sealed class Pane
     {
         public readonly SpriteVisual Visual;
+        readonly CompositionBrush normal;
         readonly CompositionRoundedRectangleGeometry _outline;
         bool _visible;
         Vector3 _offset;
@@ -21,9 +22,25 @@ sealed class Glass
         {
             _outline = compositor.CreateRoundedRectangleGeometry();
             Visual = compositor.CreateSpriteVisual();
-            Visual.Brush = backdrop;
+            Visual.Brush = normal = backdrop;
             Visual.Clip = compositor.CreateGeometricClip(_outline);
             Visual.IsVisible = false;
+        }
+
+        CompositionSurfaceBrush? _surfaceBrush;
+        public void SetSurface(Compositor compositor,ICompositionSurface? surface)
+        {
+            var old=_surfaceBrush;
+            _surfaceBrush=null;
+            if(surface==null) Visual.Brush=normal;
+            else{
+                var brush=compositor.CreateSurfaceBrush(surface);
+                brush.Stretch=CompositionStretch.None;
+                brush.HorizontalAlignmentRatio=brush.VerticalAlignmentRatio=0;
+                brush.Offset=new Vector2(-_offset.X,-_offset.Y);
+                Visual.Brush=_surfaceBrush=brush;
+            }
+            old?.Dispose();
         }
 
         public void Fit((Rect Box, double Radius) part, Matrix toPixels)
@@ -35,7 +52,10 @@ sealed class Glass
             Vector3 offset = new((float)from.X, (float)from.Y, 0);
             Vector2 size = new((float)(to.X - from.X), (float)(to.Y - from.Y));
             Vector2 cornerRadius = new((float)(part.Radius * toPixels.M11), (float)(part.Radius * toPixels.M22));
-            if (_offset != offset) Visual.Offset = _offset = offset;
+            if (_offset != offset){
+                Visual.Offset = _offset = offset;
+                if(_surfaceBrush is {} brush)brush.Offset=new Vector2(-offset.X,-offset.Y);
+            }
             if (_size != size)
             {
                 Visual.Size = _outline.Size = size;
@@ -89,8 +109,39 @@ sealed class Glass
         }
     }
 
+    GpuGlass? gpu;
+    Point gpuOrigin;
+    double gpuDpi, gpuBlur;
+    Rect lastGlassBounds=Rect.Empty;
+    internal int GpuFrames=>gpu?.Count??0;
+    internal void Gpu(double? blur)
+    {
+        if(_compositor==null)return;
+        if(blur==null){
+            if(gpu==null)return;
+            foreach(var pane in new[]{_pill,_bubble,_oppositeBubble,_clockRail})pane?.SetSurface(_compositor,null);
+            gpu.Dispose();
+            gpu=null;
+            return;
+        }
+        gpuOrigin=_over.PointToScreen(new Point());
+        gpuDpi=VisualTreeHelper.GetDpi(_over).DpiScaleY;
+        gpuBlur=blur.Value;
+        if(gpu!=null){
+            gpu.Sigma=(float)(blur.Value*.73*VisualTreeHelper.GetDpi(_over).DpiScaleY);
+            return;
+        }
+        try{
+            gpu=new GpuGlass(_over,_hwnd){Failed=()=>{Gpu(null);GlassSession.NotifyFallback();}};
+            gpu.Open(_over,_compositor,blur.Value);
+            gpu.Fit(lastGlassBounds);
+            foreach(var pane in new[]{_pill,_bubble,_oppositeBubble,_clockRail})pane?.SetSurface(_compositor,gpu.Surface);
+        }catch(Exception ex){App.Log(ex);Gpu(null);GlassSession.NotifyFallback();}
+    }
+
     public void Hide()
     {
+        Gpu(null);
         _target?.Dispose();
         _compositor?.Dispose();
         if (_hwnd != IntPtr.Zero) Native.Destroy(_hwnd);
@@ -103,11 +154,18 @@ sealed class Glass
     public void Place()
     {
         if (_hwnd != IntPtr.Zero) Native.PlaceBehind(_hwnd, new WindowInteropHelper(_over).Handle);
+        if(gpu!=null && (gpuOrigin!=_over.PointToScreen(new Point()) || gpuDpi!=VisualTreeHelper.GetDpi(_over).DpiScaleY)){
+            Gpu(null);
+            Gpu(gpuBlur);
+        }
     }
 
     public void Cut((Rect Box, double Radius) pill, (Rect Box, double Radius) bubble,
         (Rect Box, double Radius) oppositeBubble, (Rect Box, double Radius) clockRail, Matrix toPixels)
     {
+        var bounds=Rect.Union(Rect.Union(pill.Box,bubble.Box),Rect.Union(oppositeBubble.Box,clockRail.Box));
+        lastGlassBounds=Rect.Transform(bounds,toPixels);
+        gpu?.Fit(lastGlassBounds);
         _pill?.Fit(pill, toPixels);
         _bubble?.Fit(bubble, toPixels);
         _oppositeBubble?.Fit(oppositeBubble, toPixels);

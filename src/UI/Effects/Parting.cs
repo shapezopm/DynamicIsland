@@ -10,6 +10,10 @@ sealed class Parting
 
     readonly Point[] _middles;
     readonly Spring[] _x, _y;
+    Point? _pointer;
+    bool _moving;
+
+    public bool SettledAt(Point? pointer) => !_moving && _pointer == pointer;
 
     public Parting(Point[] middles)
     {
@@ -24,6 +28,8 @@ sealed class Parting
 
     public bool Reset()
     {
+        _pointer = null;
+        _moving = false;
         bool shifted = false;
         for (int i = 0; i < _middles.Length; i++)
         {
@@ -36,14 +42,21 @@ sealed class Parting
 
     public bool Advance(Point? pointer, double dt)
     {
+        if (SettledAt(pointer)) return false;
+        bool changed = _pointer != pointer;
+        _pointer = pointer;
         bool moving = false;
         for (int i = 0; i < _middles.Length; i++)
         {
-            Vector push = pointer is { } at ? Push(_middles[i] - at) : default;
-            _x[i].Target = push.X;
-            _y[i].Target = push.Y;
+            if (changed)
+            {
+                Vector push = pointer is { } at ? Push(_middles[i] - at) : default;
+                _x[i].Target = push.X;
+                _y[i].Target = push.Y;
+            }
             moving |= _x[i].Advance(dt) | _y[i].Advance(dt);
         }
+        _moving = moving;
         return moving;
     }
 
