@@ -46,11 +46,11 @@ public partial class MainWindow
     }
 
     sealed record SereinEntry(string id, string author, string text);
-    sealed record SereinSender(string Name, BitmapImage? Picture);
+    sealed record SereinSender(string? Name, BitmapImage? Picture);
 
     static SereinSender ResolveSerein(string account, string author)
     {
-        string name = "Пользователь " + author;
+        string? name = null; // No display name: keep identity separate from translated UI.
         string? avatar = null;
         try
         {
@@ -208,7 +208,7 @@ public partial class MainWindow
                                 token.ThrowIfCancellationRequested();
                                 await Dispatcher.InvokeAsync(() => {
                                     if (!token.IsCancellationRequested)
-                                        ShowSerein(test ? "DynamicIsland" : sender.Name, item.text, sender.Picture, item.id);
+                                        ShowSerein(test ? "DynamicIsland" : sender.Name ?? IslandLocale.F("system.user","Пользователь {0}",item.author), item.text, sender.Picture, item.id, unknownName: !test && sender.Name is null);
                                 });
                             }
                         }
@@ -220,25 +220,25 @@ public partial class MainWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    readonly List<(long Time, bool Toast, string Text, string Title)> _recentSerein = [];
+    readonly List<(long Time, bool Toast, string Text, string Title, bool UnknownName)> _recentSerein = [];
 
-    void ShowSerein(string title, string body, BitmapImage? picture, string id, bool toast = false)
+    void ShowSerein(string title, string body, BitmapImage? picture, string id, bool toast = false, bool unknownName = false)
     {
         bool Allowed() => SereinActive && _doNotDisturb != true && Settings.Alerts && !Settings.GameMode;
         if (!Allowed()) return;
         long now = Environment.TickCount64;
         _recentSerein.RemoveAll(m => now - m.Time > 3500);
         int match = _recentSerein.FindIndex(m => m.Toast != toast && m.Text == body &&
-            (m.Title == title || title.StartsWith("Пользователь ") || m.Title.StartsWith("Пользователь ")));
+            (m.Title == title || unknownName || m.UnknownName));
         if (match >= 0) { _recentSerein.RemoveAt(match); return; }
-        _recentSerein.Add((now, toast, body, title));
+        _recentSerein.Add((now, toast, body, title, unknownName));
         EnqueueNotification(View.Message, Settings.DiscordMessageSeconds, () =>
         {
             MessageMark.Data = DiscordChatMark;
             MessageAvatar.ShowLocal(picture);
             MessageAvatar.Label = MessageAuthor.Text = title.Length > 0 ? title : "Serein";
             MessageWhere.Text = title == "Serein" ? "" : "Serein";
-            MessageText.Text = Settings.DiscordPreview && body.Length > 0 ? body : "Новое сообщение";
+            MessageText.Text = Settings.DiscordPreview && body.Length > 0 ? body : IslandLocale.T("system.newMessage","Новое сообщение");
             _messageOpen = FocusSerein;
         }, "serein:" + id, Allowed);
     }

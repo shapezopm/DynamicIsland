@@ -7,6 +7,9 @@ static class Squircle
 {
     const double Smoothing = 0.6;
 
+    internal static double CornerReach(double room, double radius) =>
+        Math.Min(radius * (1 + Smoothing), room);
+
     public static Geometry Of(Rect rect, double radius)
     {
         double room = Math.Min(rect.Width, rect.Height) / 2;
@@ -14,7 +17,7 @@ static class Squircle
         if (r <= 0.01) return new RectangleGeometry(rect);
 
         double smooth = Math.Clamp(room / r - 1, 0, Smoothing);
-        double reach = Math.Min((1 + smooth) * r, room);
+        double reach = CornerReach(room,r);
         double sweep = Math.PI / 2 * (1 - smooth);
         double arc = Math.Sin(sweep / 2) * r * Math.Sqrt(2);
         double lean = Math.PI / 4 * smooth;

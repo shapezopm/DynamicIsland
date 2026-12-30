@@ -10,20 +10,20 @@ public partial class MainWindow
 {
     internal static (string Label, Color Color) WeatherAirQuality(int value) => value switch
     {
-        <= 20 => ("Хороший", Color.FromRgb(96, 211, 148)),
-        <= 40 => ("Приемлемый", Color.FromRgb(172, 213, 102)),
-        <= 60 => ("Умеренный", Color.FromRgb(255, 211, 92)),
-        <= 80 => ("Плохой", Color.FromRgb(255, 155, 85)),
-        <= 100 => ("Очень плохой", Color.FromRgb(255, 105, 97)),
-        _ => ("Крайне плохой", Color.FromRgb(213, 156, 255)),
+        <= 20 => (IslandLocale.T("weather.good", "Хороший"), Color.FromRgb(96, 211, 148)),
+        <= 40 => (IslandLocale.T("weather.fair", "Приемлемый"), Color.FromRgb(172, 213, 102)),
+        <= 60 => (IslandLocale.T("weather.moderate", "Умеренный"), Color.FromRgb(255, 211, 92)),
+        <= 80 => (IslandLocale.T("weather.poor", "Плохой"), Color.FromRgb(255, 155, 85)),
+        <= 100 => (IslandLocale.T("weather.veryPoor", "Очень плохой"), Color.FromRgb(255, 105, 97)),
+        _ => (IslandLocale.T("weather.extreme", "Крайне плохой"), Color.FromRgb(213, 156, 255)),
     };
 
     internal static string WeatherDayLabel(DateOnly date, DateOnly today)
     {
-        if (date == today) return "Сегодня";
-        if (date == today.AddDays(1)) return "Завтра";
-        if (date < today) return date.ToString("dd.MM", CultureInfo.InvariantCulture);
-        var culture = CultureInfo.GetCultureInfo("ru-RU");
+        if (date == today) return IslandLocale.T("weather.today", "Сегодня");
+        if (date == today.AddDays(1)) return IslandLocale.T("weather.tomorrow", "Завтра");
+        if (date < today) return LocaleShortDate(date.ToDateTime(TimeOnly.MinValue));
+        var culture = IslandLocale.Culture();
         return culture.TextInfo.ToTitleCase(culture.DateTimeFormat.GetAbbreviatedDayName(date.DayOfWeek));
     }
 
@@ -32,8 +32,8 @@ public partial class MainWindow
         var place = _previewPlace ?? PlaceFor(_weatherSelectedId ?? "auto");
         var at = _weather.UpdatedAt(place);
         WeatherFreshness.Text = !Settings.Weather || at is null ? ""
-            : _weather.IsStale(place) ? "Данные устарели" : $"Обновлено {at.Value.ToLocalTime():HH:mm}";
-        WeatherPlace.ToolTip = (place?.Name ?? _weather.PlaceName) + (at is null ? "" : $"\nОбновлено {at.Value.ToLocalTime():dd.MM HH:mm}");
+            : _weather.IsStale(place) ? IslandLocale.T("weather.outdated", "Данные устарели") : IslandLocale.F("weather.updated", "Обновлено {0}", ClockTimeText(TimeOnly.FromDateTime(at.Value.ToLocalTime())));
+        WeatherPlace.ToolTip = (place?.Name ?? _weather.PlaceName) + (at is null ? "" : "\n" + IslandLocale.F("weather.updated", "Обновлено {0}", LocaleShortDate(at.Value.ToLocalTime()) + " " + ClockTimeText(TimeOnly.FromDateTime(at.Value.ToLocalTime()))));
     }
 
     void WireWeatherKeyboard()

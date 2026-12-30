@@ -14,8 +14,8 @@ namespace DynamicIsland;
 public partial class MainWindow
 {
     const int FineAdvanceMs = LyricsOffsetStore.StepMs, CoarseAdvanceMs = 500;
-    const string LyricsNoteIdle = "Правки сохраняют тайминг строк.";
-    const string LyricsNoteEdited = "Правки действуют до перезапуска.";
+    static string LyricsNoteIdle => IslandLocale.T("media.timingNote", "Правки сохраняют тайминг строк.");
+    static string LyricsNoteEdited => IslandLocale.T("media.untilRestart", "Правки действуют до перезапуска Острова.");
     static readonly UTF8Encoding Utf8WithBom = new(true);
 
     sealed record LyricsEdit(string Title, string Artist, string Album, string SourceApp, string Document, string Text)
@@ -34,21 +34,32 @@ public partial class MainWindow
     static bool SameSong(TrackSnapshot a, TrackSnapshot b) => a.Title == b.Title && a.Artist == b.Artist
         && a.Album == b.Album && a.SourceApp == b.SourceApp;
 
+    string? _playerAdvanceDisplayKey;
+    int _playerAdvanceDisplayed;
+
     void SyncLyricAdjust(LyricsPresentation presentation)
     {
         SyncLyricAdvance();
         bool available = presentation.ShowTimed && _lyricOffsetKey is not null;
         Visibility visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        if (PlayerLyricSyncBox.Visibility != visibility) PlayerLyricSyncBox.Visibility = visibility;
+        if (PlayerLyricSyncHotspot.Visibility != visibility) PlayerLyricSyncHotspot.Visibility = visibility;
         if (!available) return;
         string label = DescribeAdvance(_lyricAdvanceMs);
-        if (PlayerLyricAdvanceLabel.Text != label) PlayerLyricAdvanceLabel.Text = label;
+        if (PlayerLyricAdvanceLabel.Text != label)
+        {
+            // The displayed magnitude can go down while the signed value goes up (−0,2 → −0,1).
+            PlayerLyricAdvanceLabel.RollDown = _lyricAdvanceMs < _playerAdvanceDisplayed;
+            PlayerLyricAdvanceLabel.SetText(label, animate: _playerOffsetShown && _playerAdvanceDisplayKey == _lyricOffsetKey &&
+                SystemParameters.ClientAreaAnimation && Settings.Mode == IslandMode.Normal);
+        }
+        _playerAdvanceDisplayKey = _lyricOffsetKey;
+        _playerAdvanceDisplayed = _lyricAdvanceMs;
         PlayerLyricLater.IsEnabled = _lyricAdvanceMs > -LyricsOffsetStore.MaximumAdvanceMs;
         PlayerLyricEarlier.IsEnabled = _lyricAdvanceMs < LyricsOffsetStore.MaximumAdvanceMs;
     }
 
-    static string DescribeAdvance(int milliseconds) => (milliseconds > 0 ? "+" : milliseconds < 0 ? Minus : "")
-        + (Math.Abs(milliseconds) / 1000.0).ToString("0.0", CultureInfo.CurrentCulture) + " с";
+    static string DescribeAdvance(int milliseconds) => IslandLocale.F("media.seconds", "{0} с",
+        (milliseconds / 1000.0).ToString("+0.0;−0.0;0.0", IslandLocale.Culture()));
 
     static int AdvanceStep => Native.IsShiftDown ? CoarseAdvanceMs : FineAdvanceMs;
 
@@ -63,7 +74,7 @@ public partial class MainWindow
     {
         e.Handled = true;
         ChangeLyricAdvance(difference, reset);
-        SyncLyricAdjust(RefreshLyricsPresentation());
+        if (_view!=View.Karaoke) SyncLyricAdjust(RefreshLyricsPresentation());
     }
 
     // ---- big container
@@ -81,7 +92,7 @@ public partial class MainWindow
         if (result.Track is not { } track || original.Length == 0) return;
 
         _lyricsEditorRaw = showSource;
-        LyricsEditorBack.Content = showSource ? "Оригинал текста" : "Текст песни";
+        LyricsEditorBack.Content = showSource ? IslandLocale.T("media.rawLyrics", "Оригинал текста") : IslandLocale.T("settings.lyrics","Текст песни");
         _lyricsEditorDocument = LyricsDocumentIdentity.Key(result.Candidate);
         LyricsEditor.IsReadOnly = showSource;
         _lyrics.HoldDocument();
@@ -116,7 +127,7 @@ public partial class MainWindow
     void SyncLyricsEditorNote(string? message = null)
     {
         bool edited = !_lyricsEditorRaw && _lyricsEdit?.Matches(_lyricsEditorTrack, _lyricsEditorDocument) == true;
-        LyricsEditorNote.Text = message ?? (_lyricsEditorRaw ? "Текст источника. Только чтение." : edited ? LyricsNoteEdited : LyricsNoteIdle);
+        LyricsEditorNote.Text = message ?? (_lyricsEditorRaw ? IslandLocale.T("media.readOnly", "Текст источника. Только чтение.") : edited ? LyricsNoteEdited : LyricsNoteIdle);
         LyricsEditorReset.IsEnabled = edited;
         LyricsEditorReset.Visibility = edited ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -197,7 +208,7 @@ public partial class MainWindow
         string name = _lyricsEditorTrack is { } track ? $"{track.Artist} - {track.Title}".Trim(' ', '-') : "";
         foreach (char invalid in Path.GetInvalidFileNameChars()) name = name.Replace(invalid, '_');
         if (name.Length > 80) name = name[..80].TrimEnd();
-        return (name.Length == 0 ? "Текст песни" : name) + ".txt";
+        return (name.Length == 0 ? IslandLocale.T("settings.lyrics","Текст песни") : name) + ".txt";
     }
 
     void LyricsNotepad_Click(object sender, RoutedEventArgs e)
@@ -212,13 +223,13 @@ public partial class MainWindow
             var start = new ProcessStartInfo("notepad.exe") { UseShellExecute = false };
             start.ArgumentList.Add(path);
             Process.Start(start)?.Dispose();
-            SyncLyricsEditorNote("Открыто копией в Блокноте. Сохраните там файл, если нужно.");
+            SyncLyricsEditorNote(IslandLocale.T("media.copyNotepad", "Открыто копией в Блокноте. Сохраните там файл, если нужно."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
             or InvalidOperationException)
         {
             App.Log(ex);
-            SyncLyricsEditorNote("Не удалось открыть Блокнот.");
+            SyncLyricsEditorNote(IslandLocale.F("media.openFail","Не удалось открыть: {0}","Notepad"));
         }
     }
 
@@ -232,8 +243,8 @@ public partial class MainWindow
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Сохранить текст песни",
-            Filter = "Текстовый файл (*.txt)|*.txt|Все файлы (*.*)|*.*",
+            Title = IslandLocale.T("media.saveLyrics", "Сохранить текст песни"),
+            Filter = IslandLocale.T("media.textFile", "Текстовый файл")+" (*.txt)|*.txt|"+IslandLocale.T("media.allFiles", "Все файлы")+" (*.*)|*.*",
             FileName = LyricsFileName(),
             DefaultExt = ".txt",
             AddExtension = true,
@@ -254,12 +265,12 @@ public partial class MainWindow
             try
             {
                 File.WriteAllText(dialog.FileName, LyricsEditorText(), Utf8WithBom);
-                SyncLyricsEditorNote("Сохранено: " + Path.GetFileName(dialog.FileName));
+                SyncLyricsEditorNote(IslandLocale.F("media.saved","Сохранено: {0}",Path.GetFileName(dialog.FileName)));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 App.Log(ex);
-                SyncLyricsEditorNote("Не удалось сохранить файл.");
+                SyncLyricsEditorNote(IslandLocale.T("media.saveFail", "Не удалось сохранить файл."));
             }
         }
         ResyncPointer(LongCollapseDelay);

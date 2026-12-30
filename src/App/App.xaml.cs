@@ -44,6 +44,7 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        Settings.InitializeWelcome();
         Updater.CleanUp();
 
         base.OnStartup(e);
@@ -58,8 +59,8 @@ public partial class App : Application
         new MainWindow().Show();
     }
 
-    const string RecoveryFlag = "--render-recovery";
-    internal static readonly bool RenderRecovery = Environment.GetCommandLineArgs().Contains(RecoveryFlag);
+    internal static readonly RenderBoot RenderStartup = BackdropRecovery.Boot(Environment.GetCommandLineArgs());
+    internal static bool RenderRecovery => RenderStartup == RenderBoot.Fixed;
     static int _recovering;
 
     internal static bool IsRenderFailure(Exception? error)
@@ -77,17 +78,17 @@ public partial class App : Application
             return;
         }
         // A dead WPF composition channel cannot be repaired by swallowing its
-        // exception. Restart once, letting the new instance wait for our mutex.
+        // exception. Each replacement consumes one stage and waits for our mutex.
         if (Interlocked.Exchange(ref _recovering, 1) != 0) return;
         Write(ex.ToString());
         try
         {
-            if (!RenderRecovery && Environment.ProcessPath is string exe &&
+            if (BackdropRecovery.Next(RenderStartup) is string next && Environment.ProcessPath is string exe &&
                 string.Equals(Path.GetFileName(exe), "DynamicIsland.exe", StringComparison.OrdinalIgnoreCase))
             {
-                Write("WPF render failure, restarting with a fixed window.");
+                Write($"WPF render channel failed. Restarting with {next}; user glass settings unchanged.");
                 using var replacement = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    exe, Updater.RestartedFlag + " " + RecoveryFlag) { UseShellExecute = false });
+                    exe, Updater.RestartedFlag + " " + next) { UseShellExecute = false });
             }
             else Write("Render recovery unavailable or already attempted.");
         }

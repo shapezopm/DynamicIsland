@@ -49,6 +49,10 @@ sealed class ObsService
     public event Action<string, TimeSpan>? Saved;
 
     public Link State { get; private set; }
+    bool _streaming, _starting, _unknownOutput;
+    int _streamVersion, _recordVersion;
+    public bool Capturing => Recording || _starting || _streaming || _unknownOutput;
+    public event Action<string>? CommandFailed;
     public bool Recording { get; private set; }
     public bool Paused { get; private set; }
     public bool Busy { get; private set; }
@@ -69,20 +73,29 @@ sealed class ObsService
     {
         if (Recording || Busy) return;
         SetBusy(true);
-        if (await RequestAsync("StartRecord") == null) SetBusy(false);
+        if (await RequestAsync("StartRecord") == null)
+        {
+            SetBusy(false);
+            CommandFailed?.Invoke(IslandLocale.T("system.recStartErr","Не удалось начать запись"));
+        }
     }
 
     public async Task StopRecordAsync()
     {
         if (!Recording || Busy) return;
         SetBusy(true);
-        if (await RequestAsync("StopRecord") == null) SetBusy(false);
+        if (await RequestAsync("StopRecord") == null)
+        {
+            SetBusy(false);
+            CommandFailed?.Invoke(IslandLocale.T("system.recStopErr","Не удалось остановить запись"));
+        }
     }
 
     public async Task TogglePauseAsync()
     {
         if (!Recording || Busy) return;
-        await RequestAsync(Paused ? "ResumeRecord" : "PauseRecord");
+        if (await RequestAsync(Paused ? "ResumeRecord" : "PauseRecord") == null)
+            CommandFailed?.Invoke(IslandLocale.T("system.recPauseErr","Не удалось изменить паузу"));
     }
 
     void OnPoll()
@@ -111,7 +124,9 @@ sealed class ObsService
         {
             if (!await Task.Run(IsObsRunning))
             {
-                SetState(Link.Closed);
+                bool refresh = _unknownOutput;
+                _unknownOutput = false;
+                SetState(Link.Closed, refresh);
                 return;
             }
             (bool enabled, int port, string password) = await Task.Run(ReadConfig);
@@ -236,8 +251,9 @@ sealed class ObsService
                 }, token);
                 break;
             case Op.Identified:
+                _unknownOutput = true;
                 SetState(Link.Ready);
-                _ = RefreshRecordAsync();
+                _ = ReadOutputsAsync();
                 _ = RefreshSceneAsync();
                 break;
             case Op.Event:
@@ -257,10 +273,29 @@ sealed class ObsService
         return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret + challenge)));
     }
 
+    async Task ReadOutputsAsync()
+    {
+        var socket = _socket;
+        int version = _streamVersion;
+        await RefreshRecordAsync();
+        if (socket != _socket || socket == null) return;
+        var stream = await RequestAsync("GetStreamStatus");
+        if (socket != _socket) return;
+        if (version == _streamVersion && stream is { ValueKind: JsonValueKind.Object } result &&
+            result.TryGetProperty("outputActive", out var active)) _streaming = active.GetBoolean();
+        _unknownOutput = false;
+        Changed?.Invoke();
+    }
+
     void OnEvent(string? type, JsonElement data)
     {
         switch (type)
         {
+            case "StreamStateChanged":
+                _streamVersion++;
+                _streaming = data.GetProperty("outputState").GetString() != "OBS_WEBSOCKET_OUTPUT_STOPPED";
+                Changed?.Invoke();
+                break;
             case "RecordStateChanged":
                 OnRecordState(data.GetProperty("outputState").GetString(), data.TryGetProperty("outputPath", out JsonElement path) ? path.GetString() : null);
                 break;
@@ -279,14 +314,17 @@ sealed class ObsService
 
     void OnRecordState(string? state, string? path)
     {
+        _recordVersion++;
         switch (state)
         {
             case "OBS_WEBSOCKET_OUTPUT_STARTING":
+                _starting = Busy = true;
+                break;
             case "OBS_WEBSOCKET_OUTPUT_STOPPING":
                 Busy = true;
                 break;
             case "OBS_WEBSOCKET_OUTPUT_STARTED":
-                Busy = Paused = false;
+                _starting = Busy = Paused = false;
                 Recording = true;
                 Bytes = 0;
                 _recordFile = path;
@@ -302,7 +340,7 @@ sealed class ObsService
                 break;
             case "OBS_WEBSOCKET_OUTPUT_STOPPED":
                 TimeSpan length = Elapsed;
-                Busy = Recording = Paused = false;
+                _starting = Busy = Recording = Paused = false;
                 Bytes = 0;
                 _recordFile = null;
                 MarkStatus(TimeSpan.Zero);
@@ -316,7 +354,8 @@ sealed class ObsService
 
     async Task RefreshRecordAsync()
     {
-        if (await RequestAsync("GetRecordStatus") is not { ValueKind: JsonValueKind.Object } status) return;
+        int version = _recordVersion;
+        if (await RequestAsync("GetRecordStatus") is not { ValueKind: JsonValueKind.Object } status || version != _recordVersion) return;
         Recording = status.GetProperty("outputActive").GetBoolean();
         Paused = Recording && status.TryGetProperty("outputPaused", out JsonElement paused) && paused.GetBoolean();
         MarkStatus(Recording && status.TryGetProperty("outputDuration", out JsonElement ms) && ms.TryGetDouble(out double length)
@@ -408,7 +447,9 @@ sealed class ObsService
         socket.Dispose();
         foreach (TaskCompletionSource<JsonElement?> reply in _pending.Values) reply.TrySetResult(null);
         _pending.Clear();
-        Recording = Paused = Busy = false;
+        _recordVersion++;
+        _unknownOutput = Capturing;
+        _starting = _streaming = Recording = Paused = Busy = false;
         Bytes = 0;
         _recordFile = null;
         MarkStatus(TimeSpan.Zero);

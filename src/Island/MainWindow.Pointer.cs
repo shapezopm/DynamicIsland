@@ -53,6 +53,8 @@ public partial class MainWindow
 
     void Root_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if(_panel==Panel.Season){if(e.ChangedButton!=MouseButton.Left)e.Handled=true;return;}
+        if(_panel==Panel.Welcome){if(e.ChangedButton==MouseButton.Right){e.Handled=true;if(_guideStep==LastGuideStep)DemoGesture(true);} return;}
         if (e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
         if (_view == View.ClockAlarm && _textEntryOpen && !ClockAlarmNameField.IsMouseOver)
         {
@@ -78,6 +80,8 @@ public partial class MainWindow
 
     void Root_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if(_panel==Panel.Season){if(e.ChangedButton!=MouseButton.Left)e.Handled=true;return;}
+        if(_panel==Panel.Welcome){if(e.ChangedButton==MouseButton.Right){e.Handled=true;} return;}
         if (!_mouseChord || e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
         e.Handled = true;
         if (e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed) return;
@@ -88,7 +92,7 @@ public partial class MainWindow
 
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_panel == Panel.Weather) return;
+        if (_panel is Panel.Weather or Panel.Welcome or Panel.Season) return;
         if (_view == View.Qr) return;
         // The lyrics editor owns the pointer: a stray click or a selection that ends outside the box must not collapse it.
         if (_lyricsEditorOpen || _textEntryOpen) return;
@@ -113,7 +117,7 @@ public partial class MainWindow
     }
 
     Vector RecentPointerVelocity() => _clock.Elapsed.TotalSeconds - _pointerAt < PointerRestSeconds
-        ? _pointerSpeed / Math.Max(RootSize.ScaleX, MinScale)
+        ? DockOrientation.Gesture(_pointerSpeed,_dockSide,_dockInverted) / Math.Max(RootSize.ScaleX, MinScale)
         : default;
 
     void Root_MouseMove(object sender, MouseEventArgs e)
@@ -129,7 +133,7 @@ public partial class MainWindow
             _pointerAt = now;
         }
 
-        Vector moved = (at - _grabStart) / Math.Max(RootSize.ScaleX, MinScale);
+        Vector moved = DockOrientation.Gesture(at-_grabStart,_dockSide,_dockInverted) / Math.Max(RootSize.ScaleX, MinScale);
         bool detachedVoice = _grabSurface == DiscordDetachedVoice;
         if (_grab == Grab.Held)
         {
@@ -149,7 +153,7 @@ public partial class MainWindow
 
     void Root_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_panel == Panel.Weather) return;
+        if (_panel is Panel.Weather or Panel.Welcome or Panel.Season) return;
         if (_view == View.Qr) return;
         if (_lyricsEditorOpen || _textEntryOpen) return;
         bool wasPressed = _pressed;
@@ -170,6 +174,13 @@ public partial class MainWindow
         {
             e.Handled = true;
             _ = OpenMediaSourceAsync();
+            return;
+        }
+
+        if (_view==View.SeasonCard && grab is not (Grab.Lean or Grab.Pull) && Pill.IsMouseOver)
+        {
+            OpenSeasonCard();
+            e.Handled=true;
             return;
         }
 
@@ -218,6 +229,12 @@ public partial class MainWindow
 
     void ToggleOpen()
     {
+        if (_view == View.Headset)
+        {
+            EndTransient();
+            ChooseAudioDevice();
+            return;
+        }
         if (_view == View.Notice && _noticeOpen is { } open)
         {
             open();
@@ -233,6 +250,7 @@ public partial class MainWindow
         if (_ringing || _panel != Panel.None) SelectPanel(Panel.None);
         else if (_view == View.Volume) SelectPanel(Panel.Mixer);
         else if (_view == View.Activity) SelectPanel(Panel.Activities);
+        else if (_displays.Length > 0 && _view is View.Media or View.Idle) SelectPanel(DisplayPanel(Home.Id));
         else SelectPanel(FullscreenClock || CallMediaPrimary || !ShowsVoice && IsMediaActive ? Panel.Player
             : ShowsVoice ? Panel.Voice : _obs.Recording ? Panel.Record : CompactClockPanel(CompactClockView()));
         UpdateView();
@@ -284,6 +302,7 @@ public partial class MainWindow
 
     void Root_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if(_panel is Panel.Welcome or Panel.Season){e.Handled=true;return;}
         // The city picker owns pointer input; a right click must not open the island menu.
         e.Handled = true;
         if (WeatherSubpageOpen || IsTextInputOrigin(e.OriginalSource as DependencyObject)) return;
@@ -307,6 +326,7 @@ public partial class MainWindow
 
     void Root_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if(_panel is Panel.Welcome or Panel.Season){e.Handled=true;return;}
         if (e.ChangedButton != MouseButton.Middle) return;
         // In the weather window the middle button belongs to the forecast blocks only; they consume it themselves.
         if (_view == View.Weather) { e.Handled = true; return; }
@@ -339,6 +359,7 @@ public partial class MainWindow
 
     void Root_MouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if(_panel is Panel.Welcome or Panel.Season or Panel.LanguageSettings){e.Handled=true;return;}
         if (_panel == Panel.Weather) CancelWeatherGesture();
         bool up = e.Delta > 0;
         int step = up ? 1 : -1;
@@ -357,10 +378,11 @@ public partial class MainWindow
         else if (_view == View.TimerSet) AdjustTimerWheel(Native.PhysicalTouchpadWheelDelta(e.Delta));
         else if (_view == View.Look && SizeRow.IsMouseOver) SetScale(Settings.Scale + step * ScaleStep);
         else if (_view == View.Look && GapRow.IsMouseOver) SetGap(Settings.Gap + step * GapStep);
+        else if (_view == View.Holiday) ScrollHoliday(-step);
         else if (_view == View.Look && LookOverflow > 0) ScrollLook(-step);
         else if (_view == View.Shelf && ShelfOverflow > 0) ScrollShelf(-step);
         else if (_view == View.Update) { if (UpdateNotesOverflow > 0) ScrollUpdateNotes(-step); }
-        else if (_view is not (View.DiscordPlugin or View.ClockAlarm or View.ClockStopwatch or View.ClockAlarmAlert)) AdjustWheelVolume(Native.PhysicalTouchpadWheelDelta(e.Delta));
+        else if (_view is not (View.IconPacks or View.DiscordPlugin or View.ClockAlarm or View.ClockStopwatch or View.ClockAlarmAlert)) AdjustWheelVolume(Native.PhysicalTouchpadWheelDelta(e.Delta));
     }
 
     void AdjustWheelVolume(int delta)

@@ -35,12 +35,42 @@ public partial class MainWindow
 
     void SwitchView(View previous, View target, double extraMs)
     {
-        _viewTransitionVersion++;
         FrameworkElement outgoing = _views[previous], incoming = _views[target];
+        PageIconEntrance.Leave(outgoing);
+        SwitchViewAnimation(previous, target, extraMs, outgoing, incoming);
+        PageIconEntrance.Present(incoming, localPreviews: target == View.IconPacks);
+    }
+
+    void SwitchViewAnimation(View previous, View target, double extraMs, FrameworkElement outgoing, FrameworkElement incoming)
+    {
+        _viewTransitionVersion++;
         foreach (FrameworkElement view in _views.Values)
         {
             if (view != incoming && view != outgoing && view.Visibility == Visibility.Visible)
                 CollapseView(view);
+        }
+        if(previous==View.Season && target==View.Welcome && _seasonHandoffSwitch)
+        {
+            _seasonHandoffSwitch=false;
+            // Do not scale/fade the already-drawn Hello: both surfaces share its exact
+            // path and baseline. Only the real setup header/footer reveal over 600 ms.
+            CollapseView(outgoing);
+            CollapseView(incoming);
+            incoming.Opacity=1;incoming.Visibility=Visibility.Visible;incoming.IsHitTestVisible=true;
+            if(SystemParameters.ClientAreaAnimation)
+            {
+                if(incoming is Grid grid)
+                {
+                    var veil=new SolidColorBrush(Colors.Black){Opacity=0};
+                    grid.Background=veil;
+                    veil.BeginAnimation(Brush.OpacityProperty,new DoubleAnimation(1,0,Ms(600))
+                        {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+                }
+                foreach(string name in new[]{"SetupHeader","GuideFooter"})
+                    WelcomePart<FrameworkElement>(incoming,name).BeginAnimation(OpacityProperty,
+                        new DoubleAnimation(0,1,Ms(600)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+            }
+            return;
         }
         if (!SystemParameters.ClientAreaAnimation && (IsLikesOrLyricsPage(previous) || IsLikesOrLyricsPage(target)
             || previous == View.ClockAlarm || target == View.ClockAlarm))
@@ -141,7 +171,9 @@ public partial class MainWindow
             outgoing.RenderTransform = Transform.Identity;
             finished();
         }
-        if (!play) { Finish(); return; }
+        PageIconEntrance.MarkManaged(incoming);
+        PageIconEntrance.Leave(outgoing);
+        if (!play) { Finish(); PageIconEntrance.Present(incoming); return; }
         var enter = new TranslateTransform();
         var leave = new TranslateTransform();
         incoming.RenderTransform = enter;
@@ -150,11 +182,134 @@ public partial class MainWindow
         var delay = TimeSpan.FromMilliseconds(opacity > 0 ? 0 : forward ? 150 : 100);
         enter.BeginAnimation(TranslateTransform.XProperty, Delayed(start, 0, delay, TimeSpan.FromMilliseconds(295), SlideEase));
         incoming.BeginAnimation(OpacityProperty, Delayed(opacity, 1, delay, TimeSpan.FromMilliseconds(150)));
+        PageIconEntrance.Present(incoming);
         leave.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(exit, -direction * 6, Ms(100))
             { EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn } });
         var fade = new DoubleAnimation(outgoing.Opacity, 0, Ms(forward ? 150 : 100));
         fade.Completed += (_, _) => { if (ReferenceEquals(outgoing.RenderTransform, leave)) Finish(); };
         outgoing.BeginAnimation(OpacityProperty, fade);
+    }
+
+    // The monitor picker is a nested Settings page. Only its content bands
+    // slide; the Back/title region changes in-place, without sliding off-screen.
+    sealed record MonitorBand(Transform? Original, Transform Display, TranslateTransform Shift);
+    readonly Dictionary<UIElement, MonitorBand> _monitorBands = new();
+    int _monitorTransitionVersion;
+
+    static (UIElement Element, bool Header)[] MonitorParts(FrameworkElement view) => view switch
+    {
+        StackPanel list => list.Children.Cast<UIElement>().Select((element, index) => (element, index == 0)).ToArray(),
+        Grid grid => grid.Children.Cast<UIElement>().Select(element => (element, Grid.GetRow(element) == 0)).ToArray(),
+        _ => [],
+    };
+
+    internal void SwitchMonitorSubpage(FrameworkElement incoming, FrameworkElement outgoing,
+        bool forward, Action finished, bool? animate = null)
+    {
+        int version = ++_monitorTransitionVersion;
+        bool fresh = incoming.Visibility != Visibility.Visible;
+        bool play = (animate ?? SystemParameters.ClientAreaAnimation) && outgoing.IsVisible;
+        int direction = forward ? 1 : -1;
+        var entering = MonitorParts(incoming);
+        var leaving = MonitorParts(outgoing);
+
+        // Hit testing follows intent now, not a delayed animation completion.
+        incoming.IsHitTestVisible = true;
+        outgoing.IsHitTestVisible = false;
+        incoming.SetVisible(true);
+        System.Windows.Controls.Panel.SetZIndex(incoming, 1);
+        System.Windows.Controls.Panel.SetZIndex(outgoing, 0);
+        PageIconEntrance.MarkManaged(incoming);
+        PageIconEntrance.Leave(outgoing);
+
+        void ResetParts((UIElement Element, bool Header)[] parts)
+        {
+            foreach (var (element, _) in parts)
+            {
+                element.BeginAnimation(OpacityProperty, null);
+                if (!_monitorBands.Remove(element, out var band)) continue;
+                band.Shift.BeginAnimation(TranslateTransform.XProperty, null);
+                if (ReferenceEquals(element.RenderTransform, band.Display))
+                    element.SetCurrentValue(RenderTransformProperty, band.Original);
+            }
+        }
+
+        void EndOutgoing()
+        {
+            if (version != _monitorTransitionVersion) return;
+            outgoing.SetVisible(false);
+            ResetParts(leaving);
+            finished();
+        }
+
+        void EndIncoming()
+        {
+            if (version != _monitorTransitionVersion) return;
+            ResetParts(entering);
+            System.Windows.Controls.Panel.SetZIndex(incoming, 0);
+        }
+
+        if (!play || entering.Length == 0 || leaving.Length == 0)
+        {
+            EndOutgoing();
+            EndIncoming();
+            PageIconEntrance.Present(incoming);
+            return;
+        }
+
+        TranslateTransform ShiftFor(UIElement element)
+        {
+            if (_monitorBands.TryGetValue(element, out var assigned)) return assigned.Shift;
+            Transform? original = element.RenderTransform;
+            var shift = new TranslateTransform();
+            Transform combined = original is null || original == Transform.Identity ? shift : new TransformGroup { Children = { original, shift } };
+            element.SetCurrentValue(RenderTransformProperty, combined);
+            _monitorBands.Add(element, new MonitorBand(original, combined, shift));
+            return shift;
+        }
+
+        int lastLeaving = Array.FindLastIndex(leaving, part => !part.Header);
+        if (lastLeaving < 0) lastLeaving = leaving.Length - 1;
+        int lastEntering = Array.FindLastIndex(entering, part => !part.Header);
+        if (lastEntering < 0) lastEntering = entering.Length - 1;
+        int bandIndex = 0;
+        for (int i = 0; i < entering.Length; i++)
+        {
+            var (element, header) = entering[i];
+            double shown = fresh ? 0 : element.Opacity;
+            double target = (double)element.GetAnimationBaseValue(OpacityProperty);
+            // Do not draw both captions on top of each other at the crossover.
+            double lead = header ? (shown > .01 ? 0 : 95) : (fresh ? 50 + Math.Min(bandIndex++, 3) * 10 : 0);
+            TimeSpan delay = TimeSpan.FromMilliseconds(lead);
+            var fade = Delayed(shown, target, delay, TimeSpan.FromMilliseconds(header ? 145 : 180));
+            if (header && i == lastEntering) fade.Completed += (_, _) => EndIncoming();
+            element.BeginAnimation(OpacityProperty, fade);
+            if (header) continue;
+
+            var shift = ShiftFor(element);
+            var slide = Delayed(fresh ? direction * PageSlideDistance : shift.X, 0, delay,
+                TimeSpan.FromMilliseconds(330), SlideEase);
+            if (i == lastEntering) slide.Completed += (_, _) => EndIncoming();
+            shift.BeginAnimation(TranslateTransform.XProperty, slide);
+        }
+
+        for (int i = 0; i < leaving.Length; i++)
+        {
+            var (element, header) = leaving[i];
+            var fade = new DoubleAnimation(element.Opacity, 0, Ms(header ? 95 : 145));
+            if (header && i == lastLeaving) fade.Completed += (_, _) => EndOutgoing();
+            element.BeginAnimation(OpacityProperty, fade);
+            if (header) continue;
+
+            var shift = ShiftFor(element);
+            var slide = new DoubleAnimation(shift.X, -direction * 22, Ms(190))
+            {
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn },
+            };
+            if (i == lastLeaving) slide.Completed += (_, _) => EndOutgoing();
+            shift.BeginAnimation(TranslateTransform.XProperty, slide);
+        }
+        PageIconEntrance.Present(incoming);
     }
 
     void SlideOut(FrameworkElement view, int direction, Func<bool>? isCurrent = null)

@@ -1,3 +1,4 @@
+using System.Windows.Controls.Primitives;
 using DynamicIsland;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +14,146 @@ sealed partial class WindowProbe
             Method("MorphTo").Invoke(window,[Enum.Parse(Field("_view").FieldType,page)]);
             RenderFor(280);
             report(page);
+        }
+        if (Environment.GetCommandLineArgs().Contains("--colors-check"))
+        {
+            Go("Menu");
+            void OpenLook()
+            {
+                var open = PackDescendants<Button>(window.MenuView).Single(b=>PackDescendants<TextBlock>(b).Any(x=>x.Text=="Оформление"));
+                open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                RenderFor(450);
+                if (Field("_view").GetValue(window)?.ToString()!="Look") throw new Exception("Appearance not reached from menu");
+            }
+            OpenLook();
+            var saved = (Settings.Accent, Settings.SeekAccent, Settings.CompactTrackAccent);
+            void Toggle() => PackDescendants<Button>(window.LookView).Single(b=>PackDescendants<TextBlock>(b).Any(x=>x.Text=="Цвета"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            UniformGrid[] strips = [window.AccentStrip, window.SeekAccentStrip, window.CompactTrackAccentStrip];
+            void Pick(int index)
+            {
+                var target = (Segments)window.LookView.FindName("ColorTarget");
+                var buttons = (UniformGrid)((Grid)target.Parent).Children[1];
+                ((Button)buttons.Children[index]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            RadioButton Dot(int index) => (RadioButton)strips.Single(x=>x.Visibility==Visibility.Visible).Children[index];
+            try
+            {
+                Toggle(); RenderFor(70); Toggle(); RenderFor(60); Toggle(); RenderFor(450);
+                if (window.AccentTiles.ActualHeight < 67 || window.AccentStrip.ActualWidth < 220)
+                    throw new Exception("Palette layout");
+                for (int i=0;i<3;i++)
+                {
+                    Pick(i);
+                    Dot(2+i).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                if (Field("_karaokePage").GetValue(window) != null)
+                    throw new Exception("Color settings instantiated the lazy karaoke page");
+                var source = (MediaService)Field("_media").GetValue(window)!;
+                void VerifyColors()
+                {
+                    Color Read(string name) => (Color)typeof(MainWindow).GetProperty(name, BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)!;
+                    if (Read("AccentColor") != (Settings.Accent ?? source.Accent) ||
+                        window.SeekWave.Tint != (Settings.SeekAccent ?? source.Accent) ||
+                        LyricFxPaint.Outline != window.SeekWave.Tint ||
+                        (Color)typeof(CompactLyric).GetField("_accent",Flags)!.GetValue(window.LyricA)! != window.SeekWave.Tint ||
+                        (Color)typeof(CompactLyric).GetField("_accent",Flags)!.GetValue(window.LyricB)! != window.SeekWave.Tint ||
+                        ((SolidColorBrush)window.TitleBig.Foreground).Color != Colors.White ||
+                        window.ArtistBig.Foreground != window.FindResource("Dim") || window.ArtistBig.Opacity!=1 ||
+                        window.KaraokePage.Track.Foreground != window.FindResource("Dim") ||
+                        window.KaraokePage.SynchronizedTextColor != window.SeekWave.Tint ||
+                        ((SolidColorBrush)window.PlayerPlainText.Foreground).Color != Colors.White ||
+                        Read("CompactTrackColor") != (Settings.CompactTrackAccent == Colors.White ? Colors.White.WithAlpha(0.93) : Settings.CompactTrackAccent ?? source.Accent))
+                        throw new Exception("Resolved player colors");
+                }
+                void ChangeCover(Color color)
+                {
+                    typeof(MediaService).GetProperty("Palette")!.SetValue(source, CoverPalette.Around(color));
+                    Method("SyncTrackAccent").Invoke(window,null);
+                    VerifyColors();
+                }
+                // Keep the visual image fixed while advancing the metadata palette, as in custom-cover "Always".
+                var pinned = new DrawingImage(); pinned.Freeze();
+                Field("_cover").SetValue(window,pinned);
+                ChangeCover(Colors.Purple);
+                if (!ReferenceEquals(Field("_cover").GetValue(window),pinned))
+                    throw new Exception("A palette change replaced a pinned visual cover");
+                // Verify the visible compact track/artist caption, not only the resolved setting.
+                var caption=(CompactLyric)Field("_lyricBlock").GetValue(window)!;
+                Field("_lyricShowsTitle").SetValue(window,true);
+                caption.Sweeps=false;
+                Pick(2); Dot(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); VerifyColors();
+                if ((Color)typeof(CompactLyric).GetField("_sung",Flags)!.GetValue(caption)! != Colors.White.WithAlpha(0.93))
+                    throw new Exception("Compact title white does not use 1.35 opacity");
+                Dot(4).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); VerifyColors();
+                Field("_lyricShowsTitle").SetValue(window,false);
+                for (int i=2;i>=0;i--)
+                {
+                    Pick(i);
+                    if (Dot(i+2).IsChecked!=true) throw new Exception("Color target "+i);
+                    Dot(0).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ChangeCover(i == 1 ? Colors.Salmon : Colors.Teal);
+                }
+                if (Settings.Accent!=null || Settings.SeekAccent!=null || Settings.CompactTrackAccent!=null)
+                    throw new Exception("Cover defaults");
+                Toggle(); RenderFor(400);
+                Go("Menu"); OpenLook();
+                Toggle(); RenderFor(450);
+                if (Dot(0).IsChecked!=true) throw new Exception("Palette reopen");
+                // Keep manual selections independent while a new original is pending. Exercise the
+                // real metadata publication event, with synthetic images and no attached media session.
+                var refresh=typeof(MediaService).GetMethod("ApplyTrackPropertiesAsync",Flags)!;
+                var version=typeof(MediaService).GetField("_refreshVersion",Flags)!;
+                int nextVersion=(int)version.GetValue(source)!;
+                Task<(ImageSource?,Color[],byte[]?)> Fixture(Color c,byte signature)
+                {
+                    var image=new DrawingImage(new GeometryDrawing(new SolidColorBrush(c),null,
+                        new RectangleGeometry(new Rect(0,0,20,20)))); image.Freeze();
+                    return Task.FromResult<(ImageSource?,Color[],byte[]?)>((image,CoverPalette.Around(c),[signature]));
+                }
+                Task Track(string title,Task<(ImageSource?,Color[],byte[]?)> load)
+                {
+                    version.SetValue(source,++nextVersion);
+                    Func<string,Task<(ImageSource?,Color[],byte[]?)>> get=_=>load;
+                    return (Task)refresh.Invoke(source,[title,"","",nextVersion,true,get])!;
+                }
+                void Finish(Task t) { for(int i=0;i<80 && !t.IsCompleted;i++) RenderFor(20); if (!t.IsCompleted) throw new TimeoutException("Track update"); t.GetAwaiter().GetResult(); }
+                Finish(Track("first",Fixture(Colors.Purple,1))); VerifyColors();
+                var delayed=new TaskCompletionSource<(ImageSource?,Color[],byte[]?)>();
+                var before=Track("late original",delayed.Task);
+                RenderFor(300);
+                if(source.Art!=null || source.Accent!=Colors.White || window.SeekWave.Tint!=Colors.White)
+                    throw new Exception($"Previous track leaked while waiting: {source.Art}, {source.Accent}, {window.SeekWave.Tint}, seek={Settings.SeekAccent}, task={before.Status}, {before.Exception}");
+                var provisional=Fixture(Colors.LawnGreen,99).Result;
+                typeof(MediaService).GetProperty("Art")!.SetValue(source,provisional.Item1);
+                typeof(MediaService).GetProperty("Palette")!.SetValue(source,provisional.Item2);
+                Method("OnMediaChanged").Invoke(window,null);
+                Pick(1); Dot(2).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); VerifyColors();
+                delayed.SetResult(Fixture(Colors.RoyalBlue,2).Result); Finish(before); VerifyColors();
+                if(source.Accent!=Colors.RoyalBlue || window.SeekWave.Tint==source.Accent)
+                    throw new Exception("Delayed original did not supersede provisional, or overwrote manual seek color");
+                Dot(0).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); VerifyColors();
+                if(window.SeekWave.Tint!=Colors.RoyalBlue)throw new Exception("Auto not restored synchronously");
+                // A verified original from another successful read must not be overwritten by a slower original.
+                var duplicate=new TaskCompletionSource<(ImageSource?,Color[],byte[]?)>();
+                var pending=Track("original already delivered",duplicate.Task); RenderFor(300);
+                var accepted=Fixture(Colors.Gold,5).Result;
+                typeof(MediaService).GetProperty("Art")!.SetValue(source,accepted.Item1);
+                typeof(MediaService).GetProperty("Palette")!.SetValue(source,accepted.Item2);
+                typeof(MediaService).GetField("_thumbnailHash",Flags)!.SetValue(source,accepted.Item3);
+                Method("OnMediaChanged").Invoke(window,null);
+                duplicate.SetResult(Fixture(Colors.Pink,6).Result); Finish(pending); VerifyColors();
+                if(source.Accent!=Colors.Gold || !ReferenceEquals(source.Art,accepted.Item1))
+                    throw new Exception("Overwrote already verified original");
+                var stale=new TaskCompletionSource<(ImageSource?,Color[],byte[]?)>();
+                var old=Track("stale",stale.Task); RenderFor(300);
+                Finish(Track("latest",Fixture(Colors.Orange,3)));
+                stale.SetResult(Fixture(Colors.Red,4).Result); Finish(old); VerifyColors();
+                if(source.Accent!=Colors.Orange || window.SeekWave.Tint!=Colors.Orange)throw new Exception("Stale original recolored latest track");
+                Console.WriteLine("OK 1.35 color roles: menu -> Appearance -> Colors, routed picks, rapid toggle/reopen, compact white/own caption, pinned cover changing palette, auto/manual, delayed original, already-verified and stale originals, neutral titles, synchronized karaoke glyph tint and seek-to-lyric accents.");
+            }
+            finally { (Settings.Accent, Settings.SeekAccent, Settings.CompactTrackAccent) = saved; }
+            return;
         }
         if (Environment.GetCommandLineArgs().Contains("--menu-check"))
         {
@@ -165,7 +306,23 @@ sealed partial class WindowProbe
             }
             foreach(int delay in new[]{90,540})
             {
-                Method("PickScreen").Invoke(window,null); if(delay==540)Observe("monitor"); else RenderFor(delay);
+                Method("PickScreen").Invoke(window,null);
+                if(delay==540)
+                {
+                    for (int i=0; i<12; i++)
+                    {
+                        RenderFor(16);
+                        if (frames && i==5) Shot("monitor-mid");
+                        var pickerX = window.ScreenPicker.TranslatePoint(new Point(),window.FlexView).X;
+                        var rowsX = window.FlexRows.TranslatePoint(new Point(),window.FlexView).X;
+                        if (window.FlexRows.IsVisible && Math.Abs(pickerX-rowsX-window.FlexView.Width)>2)
+                            throw new Exception("Monitor pages overlap or separate");
+                        if (window.ScreenPicker.Opacity + (window.FlexRows.IsVisible ? window.FlexRows.Opacity : 0) < .7)
+                            throw new Exception("Monitor transition lost both surfaces");
+                    }
+                    Observe("monitor");
+                }
+                else RenderFor(delay);
                 if (!window.ScreenPicker.IsVisible) throw new Exception("Monitor open");
                 Method("CloseScreenPicker").Invoke(window,null); if(delay==540)Observe("flex"); else RenderFor(540);
                 if (window.ScreenPicker.IsVisible || !window.FlexRows.IsVisible) throw new Exception("Monitor close");
@@ -217,6 +374,7 @@ sealed partial class WindowProbe
         if(heavy)
         {
             Click("Settings","Активности","Actions");
+            Click("Actions","Умные активности","Smart");
             Click("Actions","Ваши лайки","Integrations");
             if (Settings.Activities) Click("Menu","Текущие операции","Activities");
             Click("Settings","Экран и режимы","Flex");
@@ -275,7 +433,7 @@ sealed partial class WindowProbe
                 if(name=="Look")
                 {
                     Method("RefreshLookPage").Invoke(window,null);
-                    foreach(var tile in "Equalizer SeekStyle SeekHover Backdrop LyricChange LyricFx Hover Accent SeekAccent CompactTrackAccent".Split(' '))
+                    foreach(var tile in "Equalizer SeekStyle SeekHover Backdrop LyricChange LyricFx Hover Accent".Split(' '))
                     {
                         DependencyObject? item = (DependencyObject)(((FrameworkElement)views[Enum.Parse(Field("_view").FieldType,name)]!).FindName(tile+"Chevron") ?? window.FindName(tile+"Chevron"));
                         while (item != null && item is not Button) item = VisualTreeHelper.GetParent(item);

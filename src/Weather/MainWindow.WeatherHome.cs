@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -191,7 +191,7 @@ public partial class MainWindow
     Border HomeRow(WeatherCityView? page, bool selected)
     {
         var home = WeatherLocation.Read(Settings.WeatherHome);
-        string label = home?.DisplayName ?? page?.Name ?? "Указать";
+        string label = home?.DisplayName ?? page?.Name ?? IslandLocale.T("weather.choose", "Указать");
         var grid = CardGrid(label, page?.Report, null, false);
         var card = Card(WithTile(grid, Glyph.Location));
         void Choose()
@@ -211,7 +211,7 @@ public partial class MainWindow
         bool reorderable = place is not null && _weatherCities.Any(city => WeatherCities.Same(city, place));
         var card = Card(WithTile(CardGrid(page.Name, page.Report, mark, _selectMode), Glyph.Pin));
         card.Tag = reorderable ? place : null;
-        WireWeatherAction(card, page.Name + (_selectMode ? (mark is null ? ", не выбран" : ", выбран") : ""), choose);
+        WireWeatherAction(card, page.Name + (_selectMode ? (mark is null ? ", " + IslandLocale.T("tool.notSelected", "Не выбрано") : ", " + IslandLocale.T("tool.selected", "Выбрано")) : ""), choose);
         card.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;

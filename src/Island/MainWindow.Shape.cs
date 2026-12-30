@@ -93,8 +93,10 @@ public partial class MainWindow
     {
         if (_morphing || _grab != Grab.None || EdgeZone.IsMouseCaptured) return;
         double height = BufferHeight(Math.Max(_height.Value, _height.Target), Math.Max(_userScale.Value, _userScale.Target));
-        if (Height > height) Height = height;
+        if (_dockSide==0 && Height > height) Height = height;
     }
+
+    bool HideComposition => (HiddenByFullscreen || _sentAway || _atEdge) && !_ringing;
 
     void UpdateTargets()
     {
@@ -121,7 +123,7 @@ public partial class MainWindow
         }
         if (dragging) TuneDragSprings(true);
         UpdateEdge();
-        _offsetY.Target = (HiddenByFullscreen || _sentAway || _atEdge) && !_ringing ? -(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale) : 0;
+        _offsetY.Target = HideComposition ? Math.Min(_offsetY.Target,-(shape.Height + OffscreenMargin + Settings.Gap * 100.0 / Settings.Scale)) : 0;
         bool inline = Settings.ClockActivitiesInline;
         bool pressShape = _pressed && _pressedCoverView is null || inline && _pressedBubble == InlineClockRail;
         bool hoverShape = !GlassSession.Active && (_hovered || inline && _inlineClockHovered);
@@ -236,7 +238,7 @@ public partial class MainWindow
                 || ReferenceEquals(spring, _weatherDaysScroll)
                 || ReferenceEquals(spring, _weatherPageSpring);
             if (weather) weatherChanged = true;
-            else if (spring == _lookScroll || spring == _updateNotesScroll || spring == _shelfScroll)
+            else if (spring == _lookScroll || spring == _holidayScroll || spring == _updateNotesScroll || spring == _shelfScroll)
                 scrollChanged = true;
             else sceneChanged = true;
             bool morphSpring = morphDt != dt && (spring == _width || spring == _height || spring == _radius || _spotSprings.Contains(spring));
@@ -280,6 +282,9 @@ public partial class MainWindow
             }
         }
         _lookLayoutDirty = false;
+        // ApplyShape may extend the hidden target for a detached activity rail.
+        // Keep the existing frame loop alive until that one spring also rests.
+        moving |= _offsetY.Value!=_offsetY.Target;
         if (!moving)
         {
             EndMorph();
@@ -310,6 +315,7 @@ public partial class MainWindow
         if (_view == View.Qr) UpdateQrReveal(h);
         if (_view is View.Media or View.MediaBig || Shared.IsVisible) FitMediaViews(contentPill.Width, h);
         if (_morphing) FitViews(w, h);
+        if (_view==View.Welcome && _peeking) FitGuidePlayer(contentPill.Width,h);
         ShiftCompactClockContent(inlineWidth);
         ApplyShelfScroll();
         if (LoadedPage(View.Weather) && WeatherView.IsVisible) ApplyWeatherScroll();
@@ -325,19 +331,32 @@ public partial class MainWindow
         Rect voice = PlaceDetachedDiscordVoice(pill, r, scale);
         Rect bubble = PlaceBubble(pill, r, scale, voice);
         double lean = _leanX.Value;
+        Rect occupied = Rect.Union(Rect.Union(pill, bubble), Rect.Union(voice, leftClock));
+        double tangent = _dockSide>=2?Math.Min(Height,ScreenHeight):Math.Min(Width,ScreenWidth);
+        double depth = _dockSide>=2?Math.Min(Width,ScreenWidth):Math.Min(Height,ScreenHeight);
         if (!bubble.IsEmpty || !leftClock.IsEmpty || inlineWidth > 0)
-        {
-            Rect occupied = Rect.Union(Rect.Union(pill, bubble), Rect.Union(voice, leftClock));
-            (size, lean) = FitClockRail(occupied, scale, size, lean, Math.Min(Width, ScreenWidth));
-        }
+            (size, lean) = FitClockRail(occupied, scale, size, lean, tangent);
+        // Keep configured scale intact; only constrain the physical pose if a
+        // narrow/portrait display would otherwise clip it.
+        size = Math.Max(MinScale,Math.Min(size,Math.Min(tangent/(occupied.Width*scale+2*RailEdgePadding),
+            Math.Max(1,depth-_topGap.Value-8)/(occupied.Height*scale))));
+
         RootSize.ScaleX = RootSize.ScaleY = size;
+        // The outermost edge is anchored by ApplyDock, so the complete occupied
+        // depth (including a below rail) must travel outside the host. Incorporate
+        // actual effective scale/gap for narrow displays and inverted docks.
+        // Quantize the target to a whole logical DIP to avoid subpixel churn.
+        if (HideComposition)
+            _offsetY.Target = -Math.Ceiling(occupied.Height*scale + OffscreenMargin + _topGap.Value/size);
         PlaceEdge();
         RootMove.Y = _offsetY.Value + _topGap.Value / size;
         double pixels = Math.Max(size * dpi, MinScale);
         RootLean.X = Math.Round(lean * pixels) / pixels;
+        ApplyDock(occupied,scale,size);
         SharpenLyricCache(dpi);
 
-        Body.SetShape(pill, r, bubble, voice, _bubbleOutlineOpacity, _bubbleOutlineDetached, leftClock, leftClockOpacity);
+        Body.SetShape(pill, r, bubble, voice, _bubbleOutlineOpacity, _bubbleOutlineDetached, leftClock, leftClockOpacity, Pill.Clip);
+        SyncHoliday();
         CutGlass(dpi);
     }
 
@@ -357,9 +376,14 @@ public partial class MainWindow
             Point inIsland = LyricBox.TranslatePoint(new Point(-LyricSnap.X, -LyricSnap.Y), Island);
             Matrix toWindow = place.Value;
             Point unscaled = toWindow.Transform(inIsland + VisualTreeHelper.GetOffset(Island));
-            double pixelsPerUnit = Math.Max(toWindow.M11, MinScale) * dpi;
-            _lyricSnapX.Target = (Math.Round(unscaled.X * dpi) - unscaled.X * dpi) / pixelsPerUnit;
-            _lyricSnapY.Target = (Math.Round(unscaled.Y * dpi) - unscaled.Y * dpi) / pixelsPerUnit;
+            if(toWindow.HasInverse)
+            {
+                Vector delta=new(Math.Round(unscaled.X*dpi)/dpi-unscaled.X,Math.Round(unscaled.Y*dpi)/dpi-unscaled.Y);
+                toWindow.Invert();
+                var local=toWindow.Transform(delta);
+                _lyricSnapX.Target=local.X;
+                _lyricSnapY.Target=local.Y;
+            }
         }
         LyricSnap.X = _lyricSnapX.Value;
         LyricSnap.Y = _lyricSnapY.Value;

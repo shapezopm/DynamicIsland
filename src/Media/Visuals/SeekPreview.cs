@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace DynamicIsland;
 
-enum SeekPreviewKind { TrackShape, Lines, Wave, WaveSwell, WavePulse, WaveRipples, Magnifier, Lift, Ripple, Glow, Relief }
+enum SeekPreviewKind { TrackShape, Lines, Wave, WaveSwell, WavePulse, WaveRipples, Magnifier, Lift, Ripple, Glow, Relief, Ios }
 
 // Анимированная иллюстрация режима полосы трека или эффекта под курсором для плиток настроек.
 // Кадры идут только пока плитка видна: подписка на Rendering снимается при скрытии.
@@ -15,11 +15,14 @@ sealed class SeekPreview : FrameworkElement
     const double KnobWidth = 3, KnobHeight = 14, KnobCorner = 1.5, KnobGap = 2;
     const double WaveDimOpacity = 0.45;
     const double ProgressSpeed = 0.7, SweepSpeed = 0.9;
+    internal const double ProgressSwing = Math.PI / ProgressSpeed;
+    internal static double ProgressFraction(double seconds) => 0.5 + 0.35 * Math.Sin(seconds * ProgressSpeed);
     // Пружина «волна ↔ линия»: тот же критически затухающий отклик, что в WaveBar (рост ~0.43 с, спад ~0.35 с).
     const double RiseStiffness = 182, RiseDamping = 27, FallStiffness = 275, FallDamping = 33;
     const double PlayFrames = 2, PauseFrames = 2, PlayCycle = PlayFrames + PauseFrames;
     static readonly Brush Lit = Brushes.White;
     static readonly Brush Dim = Shades.White(0.25);
+    static readonly Brush IosDim = Shades.White(0.18);
     static readonly Brush TipBack = Shades.Frozen(new SolidColorBrush(Color.FromArgb(0xF0, 0x24, 0x24, 0x24)));
     static readonly Pen LitPen = Shades.Frozen(new Pen(Brushes.White, StrokePx) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
     static readonly Pen DimPen = Shades.Frozen(new Pen(Dim, StrokePx) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
@@ -60,7 +63,8 @@ sealed class SeekPreview : FrameworkElement
 
     void SyncFrames()
     {
-        if (IsVisible && IsEnabled && SystemParameters.ClientAreaAnimation) Subscribe();
+        if (IsVisible && IsEnabled && SystemParameters.ClientAreaAnimation &&
+            (Kind != SeekPreviewKind.Ios || !Settings.GameMode && !Settings.Economy)) Subscribe();
         else Unsubscribe();
     }
 
@@ -75,10 +79,21 @@ sealed class SeekPreview : FrameworkElement
     {
         CompositionTarget.Rendering -= OnFrame;
         _lastFrame = null;
+        if (Kind == SeekPreviewKind.Ios && _time != 0)
+        {
+            _time = 0;
+            InvalidateVisual();
+        }
     }
 
     void OnFrame(object? sender, EventArgs e)
     {
+        if (Kind == SeekPreviewKind.Ios && (Settings.GameMode || Settings.Economy || !SystemParameters.ClientAreaAnimation))
+        {
+            Unsubscribe();
+            return;
+        }
+
         TimeSpan now = ((RenderingEventArgs)e).RenderingTime;
         double dt = _lastFrame is TimeSpan last ? Math.Clamp((now - last).TotalSeconds, 0, 0.05) : 0;
         _lastFrame = now;
@@ -105,7 +120,7 @@ sealed class SeekPreview : FrameworkElement
         double left = Padding, right = w - Padding, middle = h / 2;
         if (right <= left) return;
         // Прогресс плавно ходит туда-обратно; курсор «ездит» по полосе для режимов под курсором.
-        double fraction = 0.5 + 0.35 * Math.Sin(_time * ProgressSpeed);
+        double fraction = ProgressFraction(_time);
         double progress = left + (right - left) * fraction;
         double pointer = left + (right - left) * (0.5 + 0.36 * Math.Sin(_time * SweepSpeed + 1.3));
         switch (Kind)
@@ -114,6 +129,10 @@ sealed class SeekPreview : FrameworkElement
                 TrackShapeBar.Draw(dc, new Rect(left, 4, Math.Max(0, right - left), Math.Max(0, h - 8)), TrackExample, fraction, _glowTone, _glowDim);
                 break;
             case SeekPreviewKind.Lines: Plain(dc, left, right, middle, progress); Ticks(dc, left, right, middle); break;
+            case SeekPreviewKind.Ios:
+                var grip = KaraokeRailPreview.SampleAt(_time % ProgressSwing, ios: true);
+                IosRail(dc, left, right, middle, progress, grip.Lift, grip.Stretch);
+                break;
             case SeekPreviewKind.Wave: WavePreview(dc, left, right, middle, progress, _energy.Value); break;
             case SeekPreviewKind.WaveSwell: WavePreview(dc, left, right, middle, left + .8 * (right - left), 1); break;
             case SeekPreviewKind.WavePulse: WavePreview(dc, left, right, middle, left + .32 * (right - left), 1); break;
@@ -130,6 +149,16 @@ sealed class SeekPreview : FrameworkElement
                 break;
             default: Ripple(dc, left, right, middle, pointer); break;
         }
+    }
+
+    internal static void IosRail(DrawingContext dc, double left, double right, double middle, double progress, double lift, double stretch)
+    {
+        const double scale = 0.8;
+        double thickness = KaraokeIosThumb.RailHeight * scale, radius = thickness / 2;
+        dc.DrawRoundedRectangle(IosDim, null, new Rect(left, middle - radius, right - left, thickness), radius, radius);
+        if (progress > left)
+            dc.DrawRoundedRectangle(Lit, null, new Rect(left, middle - radius, progress - left, thickness), radius, radius);
+        KaraokeIosThumb.Draw(dc, progress, middle, lift, scale, stretch);
     }
 
     static double Gauss(double d, double spread) => Math.Exp(-d * d / (2 * spread * spread));

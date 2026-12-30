@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
@@ -76,7 +76,7 @@ public partial class MainWindow
         // The service loads the selected place; it may be listed under another page (e.g. the automatic location with the same name).
         int selectedPage = pages.FindIndex(page => SamePage(page, selected));
         _weatherSelectedId = selectedPage >= 0 ? WeatherWebData.Id(pages[selectedPage]) : WeatherWebData.Id(selected);
-        _weatherPages = pages.Select((place, index) => new WeatherCityView(WeatherWebData.Id(place), place?.DisplayName ?? _weather.PlaceName ?? "Моё расположение",
+        _weatherPages = pages.Select((place, index) => new WeatherCityView(WeatherWebData.Id(place), place?.DisplayName ?? _weather.PlaceName ?? IslandLocale.T("weather.myLocation", "Моё расположение"),
             Settings.Weather ? (index == selectedPage ? _weather.Now : _weather.Cached(place)) : null)).ToList();
 
         var city = _weatherPages.FirstOrDefault(page => page.Id == _weatherSelectedId) ?? _weatherPages.FirstOrDefault();
@@ -85,12 +85,12 @@ public partial class MainWindow
         if (_weatherReady) FillWeather(city!, report!);
         else
         {
-            var (message, action) = _weather.State switch
+            var (message, action) = (Settings.Weather ? _weather.State : WeatherService.Stage.Off) switch
             {
-                WeatherService.Stage.Off => ("Погода выключена", "Включить"),
-                WeatherService.Stage.NoPlace => ("Выберите город, чтобы узнать погоду", "Указать"),
-                WeatherService.Stage.Failed => ("Не получилось узнать погоду", "Попробовать ещё раз"),
-                _ => ("Узнаю погоду…", ""),
+                WeatherService.Stage.Off => (IslandLocale.T("weather.disabled", "Погода выключена"), IslandLocale.T("weather.enable", "Включить")),
+                WeatherService.Stage.NoPlace => (IslandLocale.T("weather.pickHint", "Выберите город, чтобы узнать погоду"), IslandLocale.T("weather.choose", "Указать")),
+                WeatherService.Stage.Failed => (IslandLocale.T("weather.unavailable", "Не получилось узнать погоду"), IslandLocale.T("welcome.retry", "Попробовать ещё раз")),
+                _ => (IslandLocale.T("weather.loading", "Узнаю погоду…"), ""),
             };
             WeatherNoticeText.Text = message;
             WeatherNoticeActionText.Text = action;
@@ -174,7 +174,7 @@ public partial class MainWindow
             var (label, _) = WeatherAirQuality(quality);
             WeatherAir.Text = $"{label} · {quality}";
             WeatherAir.Foreground = DimBrush;
-            WeatherAirBadge.ToolTip = $"Качество воздуха: {label}. Европейский индекс: {quality}";
+            WeatherAirBadge.ToolTip = IslandLocale.T("weather.air", "Качество воздуха") + ": " + label + ". " + IslandLocale.T("weather.index", "Европейский индекс") + ": " + quality.ToString(IslandLocale.Culture());
             System.Windows.Automation.AutomationProperties.SetName(WeatherAirBadge, (string)WeatherAirBadge.ToolTip);
         }
         if (another) _weatherDaysScroll.Snap(0);
@@ -190,7 +190,7 @@ public partial class MainWindow
 
     TextBlock WeatherText(string text, double size, Brush brush, TextAlignment align = TextAlignment.Left, FontWeight? weight = null) => new()
     {
-        Text = text, FontSize = size, Foreground = brush, TextAlignment = align, FontWeight = weight ?? FontWeights.Normal,
+        Text = text, FlowDirection = LocaleTextFlow(), Language = LocaleXmlLanguage(), FontSize = size, Foreground = brush, TextAlignment = align, FontWeight = weight ?? FontWeights.Normal,
         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
     };
 
@@ -209,7 +209,7 @@ public partial class MainWindow
         if (count == 0) return;
         int low = days.Take(count).Min(day => day.Low), high = days.Take(count).Max(day => day.High);
         double span = Math.Max(1, high - low);
-        var culture = CultureInfo.GetCultureInfo("ru-RU");
+        
         var separator = new SolidColorBrush(Color.FromArgb(0x1F, 255, 255, 255));
         for (int i = 0; i < count; i++)
         {
@@ -284,7 +284,7 @@ public partial class MainWindow
             double x = i * HourColumn;
             points[i] = new Point(x + HourColumn / 2, Y(temperatures[i]));
             if (i > 0) WeatherHours.Children.Add(new Line { X1 = x, X2 = x, Y1 = 4, Y2 = 108, Stroke = line, StrokeThickness = 1, IsHitTestVisible = false });
-            string time = i == 0 ? (report.At != default && DateOnly.FromDateTime(report.At) < report.LocalDate(DateTime.UtcNow) ? report.At.ToString("dd.MM HH:mm") : "Сейчас") : slot.Event is null && slot.At.Hour == 0 ? slot.At.ToString("dd.MM") : slot.At.ToString("HH:mm");
+            string time = i == 0 ? (report.At != default && DateOnly.FromDateTime(report.At) < report.LocalDate(DateTime.UtcNow) ? LocaleShortDate(report.At) + " " + ClockTimeText(TimeOnly.FromDateTime(report.At)) : IslandLocale.T("weather.now", "Сейчас")) : slot.Event is null && slot.At.Hour == 0 ? LocaleShortDate(slot.At) : ClockTimeText(TimeOnly.FromDateTime(slot.At));
             var label = WeatherText(time, 11, DimBrush, TextAlignment.Center); label.Width = HourColumn; At(label, x, 2);
             WeatherHours.Children.Add(label);
             if (slot.Event is not null)
@@ -300,7 +300,7 @@ public partial class MainWindow
             if (slot.Wind is { } wind)
             {
                 string arrow = slot.Direction is { } direction ? WindArrows[((int)Math.Round(direction / 45) % 8 + 8) % 8] + " " : "";
-                var speed = WeatherText($"{arrow}{wind:0.0} м/с", 10, FaintBrush, TextAlignment.Center); speed.Width = HourColumn; At(speed, x, 94);
+                var speed = WeatherText(arrow + IslandLocale.F("time.unitmeterpersecond", "{0} м/с", wind.ToString("0.0", IslandLocale.Culture())), 10, FaintBrush, TextAlignment.Center); speed.Width = HourColumn; At(speed, x, 94);
                 WeatherHours.Children.Add(speed);
             }
         }
@@ -407,7 +407,7 @@ public partial class MainWindow
         {
             _weatherSearchDelay.Stop();
             if (WeatherSearch.Text.Trim().Length > 0) { _weatherSearchDelay.Start(); return; }
-            _weatherLocationSearch?.Cancel(); _weatherHits = []; WeatherSearchMessage.Text = "";
+            _weatherLocationSearch?.Cancel(); _weatherHits = []; SetWeatherQueryStatus(null);
             if (_weatherWebPane) RefreshWeatherCities();
         };
         _weatherSearchDelay.Tick += (_, _) => { _weatherSearchDelay.Stop(); Safely(() => SearchWeatherAsync(WeatherSearch.Text.Trim(), false)); };
@@ -471,7 +471,7 @@ public partial class MainWindow
     {
         _weatherSearchDelay.Stop(); _weatherLocationSearch?.Cancel();
         _weatherWebPane = false; _weatherHomeSearch = false; _weatherHits = []; HideAddPage();
-        WeatherSearch.Text = ""; WeatherSearchMessage.Text = "";
+        WeatherSearch.Text = ""; SetWeatherQueryStatus(null);
         SetWeatherEditing(false);
         LayoutWeatherPage();
     }
@@ -483,7 +483,7 @@ public partial class MainWindow
         _savedRows.Clear();
         if (_weatherHits.Count > 0)
         {
-            WeatherCityList.Children.Add(WeatherHeading("РЕЗУЛЬТАТЫ ПОИСКА"));
+            WeatherCityList.Children.Add(WeatherHeading(IslandLocale.T("weather.results", "РЕЗУЛЬТАТЫ ПОИСКА").ToUpper(IslandLocale.Culture())));
             foreach (var hit in _weatherHits)
             {
                 string id = hit.Id;
@@ -493,12 +493,12 @@ public partial class MainWindow
         }
         bool homeFirst = HomeFirst;
         var first = _weatherPages.FirstOrDefault();
-        var currentHeading = WeatherHeading("Текущее место");
+        var currentHeading = WeatherHeading(IslandLocale.T("weather.current", "Текущее место"));
         currentHeading.Margin = new Thickness(14, 0, 0, 8);
         WeatherCityList.Children.Add(currentHeading);
         WeatherCityList.Children.Add(HomeRow(homeFirst ? first : null, homeFirst && first is not null && first.Id == _weatherSelectedId));
-        WeatherCityList.Children.Add(WeatherHeading("Добавленные места"));
-        if (_weatherCities.Count == 0) WeatherCityList.Children.Add(new TextBlock { Text = "Добавленных мест пока нет", FontSize = WeatherBodySize, Foreground = DimBrush, Margin = new Thickness(22, 6, 22, 0), TextWrapping = TextWrapping.Wrap });
+        WeatherCityList.Children.Add(WeatherHeading(IslandLocale.T("weather.saved", "Добавленные места")));
+        if (_weatherCities.Count == 0) WeatherCityList.Children.Add(new TextBlock { FlowDirection = LocaleTextFlow(), Language = LocaleXmlLanguage(), Text = IslandLocale.T("weather.noCities", "Добавленных мест пока нет"), FontSize = WeatherBodySize, Foreground = DimBrush, Margin = new Thickness(22, 6, 22, 0), TextWrapping = TextWrapping.Wrap });
         var rest = homeFirst ? _weatherPages.Skip(1) : _weatherPages;
         foreach (var page in rest)
         {
@@ -523,7 +523,7 @@ public partial class MainWindow
 
     TextBlock WeatherHeading(string text) => new()
     {
-        Text = text, FontSize = WeatherBodySize, FontWeight = FontWeights.SemiBold, Foreground = DimBrush,
+        Text = text, FlowDirection = LocaleTextFlow(), Language = LocaleXmlLanguage(), FontSize = WeatherBodySize, FontWeight = FontWeights.SemiBold, Foreground = DimBrush,
         Margin = new Thickness(14, 6, 0, 8), IsHitTestVisible = false,
     };
 
@@ -566,33 +566,33 @@ public partial class MainWindow
         _weatherLocationSearch?.Cancel(); _weatherLocationSearch?.Dispose();
         var cancellation = _weatherLocationSearch = new();
         _weatherSearchResults.Clear();
-        void Results(string text)
+        void Results(Func<string>? copy)
         {
             if (!_weatherWebPane || query != WeatherSearch.Text.Trim()) return;
             _weatherHits = _weatherSearchResults.Select(pair => (pair.Key, pair.Value.Name)).ToList();
-            WeatherSearchMessage.Text = text;
+            SetWeatherQueryStatus(copy);
             RefreshWeatherCities();
         }
         if (submit && WeatherLocation.Coordinates(query) is { } coordinates) { await ChooseSearchResultAsync(coordinates); return; }
         if (query.Length is < 2 or > 100 || query.Any(char.IsControl) || char.IsDigit(query[0]) || query[0] is '+' or '-' or '−')
-        { Results("Введите город или координаты. Координаты применяются по Enter."); return; }
+        { Results(static () => IslandLocale.T("weather.queryHint", "Введите город или координаты. Координаты применяются по Enter.")); return; }
         try
         {
             var places = await WeatherLocation.SearchAsync(query, cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
             foreach (var place in places) _weatherSearchResults[WeatherWebData.Id(place)] = place;
-            Results(places.Length == 0 ? "Город не найден. Уточните название." : "");
+            Results(places.Length == 0 ? static () => IslandLocale.T("weather.notFound", "Город не найден. Уточните название.") : null);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
-        { if (!cancellation.IsCancellationRequested) Results("Поиск недоступен. Попробуйте позже или введите координаты."); }
+        { if (!cancellation.IsCancellationRequested) Results(static () => IslandLocale.T("weather.noSearch", "Поиск недоступен") + ". " + IslandLocale.T("weather.queryHint", "Введите город или координаты. Координаты применяются по Enter.")); }
     }
 
     async Task AddWeatherCityAsync(WeatherPlace place)
     {
         int index = _weatherCities.FindIndex(saved => WeatherCities.Same(saved, place));
         if (index < 0 && _weatherCities.Count >= MaxWeatherCities)
-        { WeatherSearchMessage.Text = "Сохранено 32 города. Удалите один, чтобы добавить новый."; return; }
+        { SetWeatherQueryStatus(static () => IslandLocale.T("weather.full", "Сохранено 32 города. Удалите один, чтобы добавить новый.")); return; }
         if (index < 0) _weatherCities.Add(place); else _weatherCities[index] = place;
         SaveWeatherCities(); CloseWeatherSubpages();
         if (!Settings.Weather) SetWeather(true);

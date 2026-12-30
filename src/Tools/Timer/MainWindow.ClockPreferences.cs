@@ -13,7 +13,7 @@ public partial class MainWindow
 
     static readonly int[] SnoozeIntervals = [0, 1, 5, 10, 15, 20, 25, 30];
     static readonly int[] SnoozeLimits = [0, 1, 2, 3, 5, 10];
-    static readonly string[] AlarmKeyActions = ["Без действия", "Отложить", "Остановить сигнал"];
+    static string AlarmKeyAction(int action) => action switch { 1 => IslandLocale.T("time.snooze", "Отложить"), 2 => IslandLocale.T("time.dismiss", "Остановить сигнал"), _ => IslandLocale.T("time.noAction", "Без действия") };
     static readonly TimeSpan AlarmWarningLead = TimeSpan.FromMinutes(5);
     readonly Dictionary<Guid, DateTimeOffset> _clockAlarmWarnings = [];
     readonly AlarmWakeTimer _clockAlarmWake = new();
@@ -25,6 +25,8 @@ public partial class MainWindow
         foreach (FrameworkElement page in new FrameworkElement[] { ClockSettingsMainPage, ClockSettingsChoicesPage })
             page.RenderTransform = CreateViewTransforms();
         EnableClockEdgeScroll(ClockSettingsMainPage, ClockSettingsRows);
+        RefreshClockPreferenceValues(animate:false);
+        UpdateClockPreferenceTime(DateTime.Now);
     }
 
     FrameworkElement ClockPreferenceView(ClockSettingsPage page) =>
@@ -37,10 +39,10 @@ public partial class MainWindow
         _clockSettingsPage = page;
         ClockSettingsBack.Content = page switch
         {
-            ClockSettingsPage.Interval => "Отложить на",
-            ClockSettingsPage.Limit => "Лимит откладываний",
-            ClockSettingsPage.Key => "Пробел при сигнале",
-            _ => "НАСТРОЙКИ ЧАСОВ",
+            ClockSettingsPage.Interval => IslandLocale.T("xaml.snoozeFor", "Отложить на"),
+            ClockSettingsPage.Limit => IslandLocale.T("xaml.snoozeLimit", "Лимит откладываний"),
+            ClockSettingsPage.Key => IslandLocale.T("xaml.spacebarDuringAlarm", "Пробел при сигнале"),
+            _ => IslandLocale.T("xaml.clockSettings", "НАСТРОЙКИ ЧАСОВ").ToUpper(IslandLocale.Culture()),
         };
         if (page == ClockSettingsPage.Main) UpdateClockPreferenceTime(DateTime.Now);
         if (page is ClockSettingsPage.Interval or ClockSettingsPage.Limit or ClockSettingsPage.Key)
@@ -88,7 +90,7 @@ public partial class MainWindow
             ClockSettingsPage.Limit => (SnoozeLimits, Settings.ClockSnoozeLimit,
                 (Func<int, string>)SnoozeLimitLabel, (Action<int>)(value => Settings.ClockSnoozeLimit = value)),
             _ => (new[] { 0, 1, 2 }, Settings.ClockAlarmSpaceAction,
-                (Func<int, string>)(value => AlarmKeyActions[value]), (Action<int>)(value => Settings.ClockAlarmSpaceAction = value)),
+                (Func<int, string>)(value => AlarmKeyAction(value)), (Action<int>)(value => Settings.ClockAlarmSpaceAction = value)),
         };
 
         ClockSettingsChoicesPage.TileColumns = page == ClockSettingsPage.Key ? 1 : 2;
@@ -111,13 +113,12 @@ public partial class MainWindow
         }
     }
 
-    static string SnoozeIntervalLabel(int value) => value == 0 ? "Никогда" : $"{value} мин";
+    static string SnoozeIntervalLabel(int value) => value == 0 ? IslandLocale.T("time.never", "Никогда") : TimeUnit("minute", value);
 
     static string SnoozeLimitLabel(int value) => value switch
     {
-        0 => "Никогда",
-        2 or 3 => $"{value} раза",
-        _ => $"{value} раз",
+        0 => IslandLocale.T("time.never", "Никогда"),
+        _ => value.ToString(IslandLocale.Culture()) + "×",
     };
 
     void RefreshClockPreferenceValues(bool animate)
@@ -127,13 +128,13 @@ public partial class MainWindow
         ClockAlarmNoticeSwitch.Set(Settings.ClockAlarmNotice, animate);
         ClockSnoozeIntervalText.Text = SnoozeIntervalLabel(Settings.ClockSnoozeMinutes);
         ClockSnoozeLimitText.Text = SnoozeLimitLabel(Settings.ClockSnoozeLimit);
-        ClockAlarmKeyText.Text = AlarmKeyActions[Settings.ClockAlarmSpaceAction];
+        ClockAlarmKeyText.Text = AlarmKeyAction(Settings.ClockAlarmSpaceAction);
         ClockWakeRow.IsChecked = Settings.ClockWakeAlarm;
         ClockAlarmFadeInRow.IsChecked = Settings.ClockAlarmFadeIn;
         ClockAlarmNoticeRow.IsChecked = Settings.ClockAlarmNotice;
-        AutomationProperties.SetName(ClockSnoozeIntervalRow, $"Отложить на: {ClockSnoozeIntervalText.Text}");
-        AutomationProperties.SetName(ClockSnoozeLimitRow, $"Лимит откладываний: {ClockSnoozeLimitText.Text}");
-        AutomationProperties.SetName(ClockAlarmKeyRow, $"Пробел при сигнале: {ClockAlarmKeyText.Text}");
+        AutomationProperties.SetName(ClockSnoozeIntervalRow, IslandLocale.T("xaml.snoozeFor", "Отложить на") + ": " + ClockSnoozeIntervalText.Text);
+        AutomationProperties.SetName(ClockSnoozeLimitRow, IslandLocale.T("xaml.snoozeLimit", "Лимит откладываний") + ": " + ClockSnoozeLimitText.Text);
+        AutomationProperties.SetName(ClockAlarmKeyRow, IslandLocale.T("xaml.spacebarDuringAlarm", "Пробел при сигнале") + ": " + ClockAlarmKeyText.Text);
     }
 
     void ClockWakeAlarm_Changed(object sender, RoutedEventArgs e)
@@ -168,8 +169,7 @@ public partial class MainWindow
     }
 
     static string ClockTimeText(TimeOnly time, bool seconds = false) =>
-        time.ToString(Settings.Clock24Hour ? (seconds ? "HH:mm:ss" : "HH:mm")
-            : (seconds ? "h:mm:ss tt" : "h:mm tt"), CultureInfo.InvariantCulture);
+        time.ToString(IslandLocale.T(Settings.Clock24Hour ? (seconds ? "time.pattern.clock24Seconds" : "time.pattern.clock24") : (seconds ? "time.pattern.clock12Seconds" : "time.pattern.clock12"), Settings.Clock24Hour ? (seconds ? "HH:mm:ss" : "HH:mm") : (seconds ? "h:mm:ss tt" : "h:mm tt")), IslandLocale.Culture());
 
     void UpdateClockPreferenceTime(DateTime now)
     {
@@ -179,15 +179,15 @@ public partial class MainWindow
             int minutes = Math.Max(0,(int)Math.Ceiling((due.LocalDateTime-now).TotalMinutes));
             string remaining = minutes switch
             {
-                0 => "сейчас",
-                < 60 => $"через {minutes} мин",
-                < 1440 => $"через {minutes/60} ч {minutes%60} мин",
-                _ => due.LocalDateTime.ToString("dddd, d MMMM",Russian)
+                0 => IslandLocale.T("weather.now", "сейчас"),
+                < 60 => TimeUnit("minute", minutes),
+                < 1440 => TimeUnit("hour", minutes/60) + " " + TimeUnit("minute", minutes%60),
+                _ => LocaleWeekDate(due.LocalDateTime)
             };
             NextAlarmSummary.Text = $"{FormatClockAlarm(TimeOnly.FromDateTime(due.LocalDateTime))}   ·   {remaining}";
         }
-        else NextAlarmSummary.Text = "Нет активных будильников";
-        ClockSettingsDateText.Text = now.ToString("dddd, d MMMM yyyy", Russian);
+        else NextAlarmSummary.Text = IslandLocale.T("time.noAlarms", "Нет активных будильников");
+        ClockSettingsDateText.Text = now.ToString("D", IslandLocale.Culture());
         ClockSettingsTimeText.Text = ClockTimeText(TimeOnly.FromDateTime(now), seconds: true);
     }
 
@@ -228,10 +228,10 @@ public partial class MainWindow
                 continue;
 
             _clockAlarmWarnings[alarm.Id] = due;
-            string text = "В " + ClockTimeText(TimeOnly.FromDateTime(due.LocalDateTime));
+            string text = ClockTimeText(TimeOnly.FromDateTime(due.LocalDateTime));
             if (alarm.Label.Length > 0) text += " · " + alarm.Label;
-            Notify(Glyph.Bell, _orange, $"Будильник через {Math.Max(1,(int)Math.Ceiling((due-now).TotalMinutes))} мин", text, key: "alarm-warning:" + alarm.Id,
-                actionLabel:"+10 мин", open:()=>{
+            Notify(Glyph.Bell, _orange, IslandLocale.T("xaml.nextAlarm", "Ближайший будильник") + " · " + TimeUnit("minute", Math.Max(1,(int)Math.Ceiling((due-now).TotalMinutes))), text, key: "alarm-warning:" + alarm.Id,
+                actionLabel:"+" + TimeUnit("minute", 10), open:()=>{
                     if (_clockAlarms.Exists(a=>a.Id==alarm.Id && a.Due==due) && due>DateTimeOffset.Now)
                         SetClockAlarmDue(alarm.Id,due.AddMinutes(10));
                 },

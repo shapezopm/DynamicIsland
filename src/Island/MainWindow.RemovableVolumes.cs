@@ -50,9 +50,9 @@ public partial class MainWindow
             return;
         }
 
-        Notify(Glyph.Folder, _orange, label.Length == 0 ? "USB-накопитель" : label,
-            $"Накопитель {root[..2]} подключён", seconds: 6, open: () => OpenRemovableVolume(root, arrival),
-            key: "removable-volume:" + root, isRelevant: IsCurrentArrival, actionLabel: "Открыть");
+        Notify(Glyph.Folder, _orange, label.Length == 0 ? IslandLocale.T("system.usb","USB-накопитель") : label,
+            IslandLocale.F("system.driveConnected","Накопитель {0} подключён",root[..2]), seconds: 6, open: () => OpenRemovableVolume(root, arrival),
+            key: "removable-volume:" + root, isRelevant: IsCurrentArrival, actionLabel: IslandLocale.T("system.open","Открыть"));
 
         bool IsCurrentArrival() => IsLoaded && _arrivingVolumes.TryGetValue(root, out object? current)
             && ReferenceEquals(current, arrival);

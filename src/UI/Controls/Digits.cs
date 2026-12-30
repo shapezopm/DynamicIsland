@@ -27,14 +27,16 @@ public sealed class Digits : ContentControl
     public string Text
     {
         get => _text;
-        set
-        {
-            value ??= "";
-            if (value == _text) return;
-            _rollingDown = RollDown ?? IsDecrease(_text, value) ?? _rollingDown;
-            _text = value;
-            Render(value, IsVisible);
-        }
+        set => SetText(value, animate: true);
+    }
+
+    internal void SetText(string? value, bool animate)
+    {
+        value ??= "";
+        if (value == _text) return;
+        _rollingDown = RollDown ?? IsDecrease(_text, value) ?? _rollingDown;
+        _text = value;
+        Render(value, animate && IsVisible);
     }
 
     static bool? IsDecrease(string was, string next)

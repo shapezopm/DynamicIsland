@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -15,9 +15,7 @@ public partial class MainWindow
 {
     static readonly string[] PopularPlaces =
     [
-        "Москва", "Санкт-Петербург", "Ташкент", "Киев", "Казань", "Екатеринбург", "Новосибирск", "Нижний Новгород", "Минск", "Алматы",
-        "Пермь", "Таллин", "Ереван", "Ашхабад", "Душанбе", "Воронеж", "Волгоград", "Тбилиси", "Астана", "Ростов-на-Дону",
-        "Баку", "Омск", "Бишкек", "Рига", "Вильнюс", "Красноярск", "Челябинск", "Уфа", "Самара", "Кишинёв",
+        "Москва", "Санкт-Петербург", "Ташкент", "Киев", "Казань", "Екатеринбург", "Новосибирск", "Нижний Новгород", "Минск", "Алматы", "Пермь", "Таллин", "Ереван", "Ашхабад", "Душанбе", "Воронеж", "Волгоград", "Тбилиси", "Астана", "Ростов-на-Дону", "Баку", "Омск", "Бишкек", "Рига", "Вильнюс", "Красноярск", "Челябинск", "Уфа", "Самара", "Кишинёв"
     ];
 
     readonly CancellationTokenSource _weatherPreload = new();
@@ -84,8 +82,8 @@ public partial class MainWindow
                 _addResults?.Children.Clear();
                 if (_addResults is not null) _addResults.Visibility = Visibility.Collapsed;
                 if (_addPopular is not null) _addPopular.Visibility = Visibility.Visible;
-                if (_addCaption is not null) _addCaption.Text = "Популярные места";
-                if (_addStatus is not null) _addStatus.Text = "";
+                if (_addCaption is not null) _addCaption.Text = IslandLocale.T("weather.popular", "Популярные места");
+                SetWeatherAddStatus(null);
                 return;
             }
             _addSearchDelay.Start();
@@ -95,14 +93,14 @@ public partial class MainWindow
             _addSearchDelay.Stop();
             if (_addOpen && _addSearch is not null) Safely(() => PreviewFirstMatchAsync(_addSearch.Text.Trim()));
         };
-        System.Windows.Automation.AutomationProperties.SetName(_addSearch, "Добавить город");
+        System.Windows.Automation.AutomationProperties.SetName(_addSearch, IslandLocale.T("weather.addCity", "Добавить город"));
         var searchFrame = new Grid { Height = 44, Margin = new Thickness(78, 16, 22, 0), VerticalAlignment = VerticalAlignment.Top };
         searchFrame.Children.Add(_addSearch);
         var searchIcon = WeatherIcon(Glyph.Search, 14);
         searchIcon.HorizontalAlignment = HorizontalAlignment.Right;
         searchIcon.Margin = new Thickness(0, 0, 14, 0);
         searchFrame.Children.Add(searchIcon);
-        _addHint = WeatherText("Введите название города", WeatherBodySize, DimBrush);
+        _addHint = WeatherText(IslandLocale.T("weather.searchCity", "Введите название города"), WeatherBodySize, DimBrush);
         _addHint.Margin = new Thickness(32, 0, 40, 0);
         _addHint.VerticalAlignment = VerticalAlignment.Center;
         WireWeatherSearchHint(_addSearch, _addHint);
@@ -119,7 +117,7 @@ public partial class MainWindow
             Margin = new Thickness(22, 16, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             Background = new SolidColorBrush(Color.FromArgb(0x26, 0xE3, 0xF0, 0xFF)), Child = WeatherIcon(Glyph.Cross, 12),
         };
-        WireWeatherAction(close, "Закрыть добавление города", HideAddPage);
+        WireWeatherAction(close, IslandLocale.T("tool.close", "Закрыть") + ": " + IslandLocale.T("weather.addCity", "Добавить город"), HideAddPage);
         Claim(close);
         close.MouseLeftButtonUp += (_, e) =>
         {
@@ -127,21 +125,22 @@ public partial class MainWindow
             HideAddPage();
         };
         _addPage.Children.Add(close);
-        var caption = _addCaption = WeatherHeading("Популярные места");
+        var caption = _addCaption = WeatherHeading(IslandLocale.T("weather.popular", "Популярные места"));
         caption.Margin = new Thickness(22, 92, 0, 0);
         caption.VerticalAlignment = VerticalAlignment.Top;
         _addPage.Children.Add(caption);
         var pills = _addPopular = new WrapPanel { Width = 456, Margin = new Thickness(0, 0, 12, 0) };
-        foreach (string name in PopularPlaces)
+        for(int popularIndex=0;popularIndex<PopularPlaces.Length;popularIndex++)
         {
-            string city = name;
+            string city=PopularPlaces[popularIndex]; // Stable search query, independent of the display exonym.
+            string name=IslandLocale.T("weather.city."+popularIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),city);
             var pill = new WeatherActionBorder
             {
                 Width = 144, Height = 40, Margin = new Thickness(4), CornerRadius = new CornerRadius(20), Cursor = Cursors.Hand,
                 Background = new SolidColorBrush(Color.FromArgb(0x26, 0xE3, 0xF0, 0xFF)),
                 Child = WeatherText(name, 14, Brushes.White, TextAlignment.Center, FontWeights.SemiBold),
             };
-            WireWeatherAction(pill, "Предпросмотр " + city, () => Safely(() => PreviewFirstMatchAsync(city, true)));
+            WireWeatherAction(pill, IslandLocale.T("welcome.preview", "Предпросмотр") + ": " + name, () => Safely(() => PreviewFirstMatchAsync(city, true)));
             Claim(pill);
             pill.MouseLeftButtonUp += (_, e) =>
             {
@@ -208,12 +207,12 @@ public partial class MainWindow
     void BuildPreviewPage()
     {
         _previewPage = new Grid { Width = 522, Height = 452, Visibility = Visibility.Collapsed };
-        var cancel = PillButton("Отмена", HidePreview);
+        var cancel = PillButton(IslandLocale.T("tool.cancel", "Отмена"), HidePreview);
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
         cancel.VerticalAlignment = VerticalAlignment.Bottom;
         cancel.Margin = new Thickness(22, 0, 0, 14);
         _previewPage.Children.Add(cancel);
-        var add = PillButton("Добавить", () =>
+        var add = PillButton(IslandLocale.T("xaml.add", "Добавить"), () =>
         {
             if (_previewPlace is { } place) Safely(() => AddPreviewAsync(place));
         });
@@ -221,7 +220,7 @@ public partial class MainWindow
         add.VerticalAlignment = VerticalAlignment.Bottom;
         add.Margin = new Thickness(0, 0, 22, 14);
         _previewPage.Children.Add(add);
-        var main = PillButton("Основным", () =>
+        var main = PillButton(IslandLocale.T("weather.primary", "Основным"), () =>
         {
             if (_previewPlace is { } place) Safely(() => SetWeatherHomeAsync(place));
         });
@@ -238,7 +237,7 @@ public partial class MainWindow
         {
             Height = 40, Padding = new Thickness(22, 0, 22, 0), CornerRadius = new CornerRadius(20), Cursor = Cursors.Hand,
             Background = new SolidColorBrush(Color.FromArgb(0x33, 0xE3, 0xF0, 0xFF)),
-            Child = new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
+            Child = new TextBlock { Text = text, FlowDirection = LocaleTextFlow(), Language = LocaleXmlLanguage(), FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
         };
         WireWeatherAction(pill, text, action);
         Claim(pill);
@@ -257,7 +256,7 @@ public partial class MainWindow
         int version = ++_previewVersion;
         _addLookup?.Cancel(); _addLookup?.Dispose();
         var lookup = _addLookup = CancellationTokenSource.CreateLinkedTokenSource(_weatherPreload.Token);
-        if (_addStatus is not null) _addStatus.Text = "Ищу места…";
+        SetWeatherAddStatus(static () => IslandLocale.T("tool.searching", "Ищу места…"));
         try
         {
             var places = WeatherLocation.Coordinates(query) is { } point ? new[] { point }
@@ -265,19 +264,19 @@ public partial class MainWindow
             if (version != _previewVersion || !_addOpen) return;
             if (directPreview && places.Length > 0)
             {
-                if (_addStatus is not null) _addStatus.Text = "Загружаю прогноз…";
+                SetWeatherAddStatus(static () => IslandLocale.T("weather.loading", "Загружаю прогноз…"));
                 await ShowPreviewAsync(places[0], version);
                 return;
             }
             ShowAddResults(places);
-            if (_addStatus is not null) _addStatus.Text = places.Length == 0 ? "Город не найден. Уточните название." : "Выберите нужное место";
+            SetWeatherAddStatus(places.Length == 0 ? static () => IslandLocale.T("weather.notFound", "Город не найден. Уточните название.") : static () => IslandLocale.T("weather.choose", "Выберите нужное место"));
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             App.Log(ex);
             if (version == _previewVersion && _addStatus is not null)
-                _addStatus.Text = "Поиск недоступен. Попробуйте ещё раз";
+                SetWeatherAddStatus(static () => IslandLocale.T("weather.noSearch", "Поиск недоступен") + ". " + IslandLocale.T("welcome.retry", "Повторить"));
         }
     }
 
@@ -287,20 +286,20 @@ public partial class MainWindow
         _addResults.Children.Clear();
         _addPopular.Visibility = Visibility.Collapsed;
         _addResults.Visibility = Visibility.Visible;
-        _addCaption.Text = "Результаты поиска";
+        _addCaption.Text = IslandLocale.T("weather.results", "Результаты поиска");
         _addScroll?.ScrollToTop();
         foreach (var place in places)
             _addResults.Children.Add(WeatherSearchResult(place, () => Safely(async () =>
             {
                 int version = ++_previewVersion;
-                if (_addStatus is not null) _addStatus.Text = "Загружаю прогноз…";
+                SetWeatherAddStatus(static () => IslandLocale.T("weather.loading", "Загружаю прогноз…"));
                 try { await ShowPreviewAsync(place, version); }
                 catch (OperationCanceledException) { }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     App.Log(ex);
                     if (version == _previewVersion && _addStatus is not null)
-                        _addStatus.Text = "Прогноз недоступен. Попробуйте ещё раз";
+                        SetWeatherAddStatus(static () => IslandLocale.T("weather.unavailable", "Прогноз недоступен") + ". " + IslandLocale.T("welcome.retry", "Повторить"));
                 }
             })));
     }
@@ -313,7 +312,7 @@ public partial class MainWindow
         if (version != _previewVersion || !_addOpen) return;
         if (report is null)
         {
-            if (_addStatus is not null) _addStatus.Text = "Прогноз недоступен. Попробуйте ещё раз";
+            SetWeatherAddStatus(static () => IslandLocale.T("weather.unavailable", "Прогноз недоступен") + ". " + IslandLocale.T("welcome.retry", "Повторить"));
             return;
         }
         _previewPlace = place;
@@ -344,7 +343,7 @@ public partial class MainWindow
         {
             WeatherContent.Visibility = Visibility.Collapsed;
             WeatherNotice.Visibility = Visibility.Visible;
-            WeatherNoticeText.Text = "Загружаю погоду…";
+            WeatherNoticeText.Text = IslandLocale.T("weather.loading", "Загружаю погоду…");
             WeatherNoticeAction.Visibility = Visibility.Collapsed;
             return;
         }
@@ -378,10 +377,10 @@ public partial class MainWindow
         _addOpen = true;
         _addPage.Background = Brushes.Transparent;
         WeatherCityPage.Visibility = Visibility.Collapsed;
-        if (_addStatus is not null) _addStatus.Text = "";
+        SetWeatherAddStatus(null);
         if (_addResults is not null) _addResults.Visibility = Visibility.Collapsed;
         if (_addPopular is not null) _addPopular.Visibility = Visibility.Visible;
-        if (_addCaption is not null) _addCaption.Text = "Популярные места";
+        if (_addCaption is not null) _addCaption.Text = IslandLocale.T("weather.popular", "Популярные места");
         _addScroll?.ScrollToTop();
         _addPage.Visibility = Visibility.Visible;
         _addSearch.Text = "";
@@ -416,7 +415,7 @@ public partial class MainWindow
 
     TextBlock? _manageTitle;
     Border? _manageAction;
-    static readonly string ManageTitleDefault = "Управление городами";
+    static string ManageTitleDefault => IslandLocale.T("weather.manage", "Управление городами");
 
     void BuildManageExtras()
     {
@@ -431,7 +430,7 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
             Background = new SolidColorBrush(Color.FromArgb(0x26, 0xE3, 0xF0, 0xFF)), Child = ManagePencil(),
         };
-        WireWeatherAction(_manageAction, "Выбрать города", OnManageAction);
+        WireWeatherAction(_manageAction, IslandLocale.T("weather.select", "Выбрать города"), OnManageAction);
         Claim(_manageAction);
         _manageAction.MouseLeftButtonUp += (_, e) =>
         {
@@ -442,7 +441,7 @@ public partial class MainWindow
 
         var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(TrashIcon());
-        var label = _deleteLabel = WeatherText("Удалить", WeatherBodySize, DeleteRed, TextAlignment.Left, FontWeights.SemiBold);
+        var label = _deleteLabel = WeatherText(IslandLocale.T("tool.delete", "Удалить"), WeatherBodySize, DeleteRed, TextAlignment.Left, FontWeights.SemiBold);
         label.Margin = new Thickness(8, 0, 0, 0);
         content.Children.Add(label);
         _deleteBubble = new WeatherActionBorder
@@ -451,7 +450,7 @@ public partial class MainWindow
             Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0x69, 0x61)), Child = content,
         };
-        WireWeatherAction(_deleteBubble, "Удалить выбранные города", DeleteSelectedCities);
+        WireWeatherAction(_deleteBubble, IslandLocale.T("tool.delete", "Удалить") + ": " + IslandLocale.T("tool.selected", "Выбрано"), DeleteSelectedCities);
         Claim(_deleteBubble);
         _deleteBubble.MouseLeftButtonUp += (_, e) =>
         {
@@ -515,11 +514,11 @@ public partial class MainWindow
     {
         if (_manageTitle is null || _manageAction is null || _deleteBubble is null) return;
         int count = _selectedIds.Count;
-        System.Windows.Automation.AutomationProperties.SetName(_manageAction, _selectMode ? "Готово" : "Выбрать города");
-        _manageTitle.Text = _selectMode ? $"Выбрано: {count}" : ManageTitleDefault;
+        System.Windows.Automation.AutomationProperties.SetName(_manageAction, _selectMode ? IslandLocale.T("welcome.done", "Готово") : IslandLocale.T("weather.select", "Выбрать города"));
+        _manageTitle.Text = _selectMode ? IslandLocale.T("tool.selected", "Выбрано") + ": " + count.ToString(IslandLocale.Culture()) : ManageTitleDefault;
         _manageAction.Child = _selectMode ? WeatherIcon(Glyph.Check, 15, Brushes.White) : ManagePencil();
         _manageAction.Background = CardTile;
-        if (_deleteLabel is not null) _deleteLabel.Text = $"Удалить ({count})";
+        if (_deleteLabel is not null) _deleteLabel.Text = IslandLocale.T("tool.delete", "Удалить") + " (" + count.ToString(IslandLocale.Culture()) + ")";
         _deleteBubble.Visibility = _selectMode && count > 0 ? Visibility.Visible : Visibility.Collapsed;
         WeatherAutomaticButton.Visibility = _selectMode ? Visibility.Collapsed : Visibility.Visible;
     }

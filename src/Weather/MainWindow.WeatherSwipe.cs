@@ -62,7 +62,7 @@ public partial class MainWindow
                     RenderTransform = new ScaleTransform(WeatherDotIdle / WeatherDotActive, WeatherDotIdle / WeatherDotActive),
                 };
                 var hit = new WeatherActionBorder { Width = 13, Height = 22, Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = dot };
-                WireWeatherAction(hit, "Перейти к городу", () => GoToWeatherPage((string)hit.Tag!));
+                WireWeatherAction(hit, IslandLocale.T("weather.choose", "Перейти к городу"), () => GoToWeatherPage((string)hit.Tag!));
                 Claim(hit);
                 hit.MouseLeftButtonUp += (_, e) =>
                 {
@@ -79,7 +79,7 @@ public partial class MainWindow
         {
             bool on = extras[i].Id == _weatherSelectedId;
             _weatherDotHits[i].Tag = extras[i].Id;
-            System.Windows.Automation.AutomationProperties.SetName(_weatherDotHits[i], $"{extras[i].Name}{(on ? ", выбран" : "")}");
+            System.Windows.Automation.AutomationProperties.SetName(_weatherDotHits[i], $"{extras[i].Name}{(on ? ", " + IslandLocale.T("tool.selected", "Выбрано") : "")}");
             AnimateWeatherColor(_weatherDotBrushes[i], on ? Colors.White : WeatherInactive);
             double scale = on ? 1 : WeatherDotIdle / WeatherDotActive;
             var transform = (ScaleTransform)_weatherDots[i].RenderTransform;
@@ -208,7 +208,7 @@ public partial class MainWindow
         WeatherContent.RenderTransform = _contentMove;
         BuildWeatherScreens();
         Claim(WeatherHomeHit);
-        WireWeatherAction(WeatherHomeHit, "Текущее место", () => { if (HomeFirst) GoToWeatherPage(_weatherPages[0].Id); });
+        WireWeatherAction(WeatherHomeHit, IslandLocale.T("weather.current", "Текущее место"), () => { if (HomeFirst) GoToWeatherPage(_weatherPages[0].Id); });
         WeatherHomeHit.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;

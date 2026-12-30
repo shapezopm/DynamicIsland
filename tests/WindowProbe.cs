@@ -10,7 +10,7 @@ using System.Windows.Threading;
 // Exercise the real layered window off screen without starting the services in OnLoaded.
 sealed partial class WindowProbe
 {
-    readonly MainWindow window = new();
+    readonly MainWindow window;
     Window surface = null!;
     // Mount the island's content in a plain layered window during playlist tests.
     // This leaves shell registration, keyboard/clipboard and the user's log alone,
@@ -54,8 +54,9 @@ sealed partial class WindowProbe
     static MethodInfo Method(string name) => typeof(MainWindow).GetMethod(name, Flags)!;
     IntPtr Handle => new WindowInteropHelper(surface).Handle;
 
-    WindowProbe()
+    WindowProbe(Func<DisplayInfo[]>? readDisplays=null)
     {
+        window=readDisplays is null ? new MainWindow() : new MainWindow { ReadDisplays=readDisplays };
         window.Loaded -= Method("OnLoaded").CreateDelegate<RoutedEventHandler>(window);
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Topmost = false;
@@ -150,6 +151,11 @@ sealed partial class WindowProbe
                 Console.WriteLine($"Views {panelNames.Length} WPF intervals {gaps.Count} median={gaps[gaps.Count/2]:F1}ms p95={gaps[(int)(gaps.Count*.95)]:F1}ms max={gaps.Last():F1}ms");
                 return;
             }
+            if (Environment.GetCommandLineArgs().Contains("--smart-probe"))
+            {
+                SmartProbe(Report);
+                return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--tour"))
             {
                 Tour(Report);
@@ -183,7 +189,7 @@ sealed partial class WindowProbe
                 try
                 {
                     for (int pass = 0; pass < 3; pass++)
-                    foreach (var name in new[] { "Look", "Activities", "Menu", "Karaoke", "Mixer", "Idle", "Flex", "Headset", "Idle" })
+                    foreach (var name in new[] { "Look", "Actions", "Smart", "RecordSet", "RecordBig", "Activities", "Menu", "Karaoke", "Mixer", "Idle", "Flex", "Headset", "Idle" })
                     {
                         Method("MorphTo").Invoke(window, [Enum.Parse(view,name)]);
                         RenderFor(85 + pass * 45);

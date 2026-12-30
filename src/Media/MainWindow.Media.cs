@@ -19,7 +19,7 @@ public partial class MainWindow
     const double ToastSeconds = 3.2;
     const double PeakFallback = 0.4;
     const double IconBlur = 6;
-    const string UnknownArtist = "Неизвестный исполнитель";
+    static string UnknownArtist => IslandLocale.T("media.unknown", "Неизвестный исполнитель");
     static readonly Duration TintTime = Ms(450);
 
     readonly SpectrumService _spectrum = new();
@@ -36,6 +36,7 @@ public partial class MainWindow
     double _backdropElapsed;
     ImageSource? _cover;
     Color? _rimColor;
+    Color[]? _appliedTrackPalette;
     (string Title, string Artist, string Album, string Source) _lastTrack;
     DateTime _lastPlayedAt = DateTime.MinValue;
     bool _shownPlaying;
@@ -47,10 +48,57 @@ public partial class MainWindow
 
     bool IsEqVisible => !Settings.GameMode && MediaSpots.ContainsKey(_view) && !ShowingActivityRing && !_atEdge;
 
+    partial void RefreshMediaLocale()
+    {
+        _playerPresentationResult=null;
+        if(_playerPresentation != null) RefreshLyricsPresentation();
+        _karaokePage?.RefreshLocale();
+        if(_view==View.Karaoke && _karaokePage!=null) UpdateKaraoke();
+        RefreshPreviewSample();
+        RefreshIntegrationRowText();
+        if (LoadedPage(View.BrowserMusic)) RefreshBrowserLikesStatus();
+        if (LoadedPage(View.BrowserMusicGuide) && BrowserGuideError.Visibility==Visibility.Visible)
+            BrowserGuideError.Text=(BrowserGuideError.Tag as string)=="media.extensionFolder"
+                ? IslandLocale.F("media.openFail","Не удалось открыть: {0}",IslandLocale.T("media.extensionFolder","Папка расширения"))
+                : IslandLocale.T("media.copyFailed","Не удалось скопировать. Попробуйте ещё раз.");
+        if (_lyricsEditorOpen)
+        {
+            LyricsEditorBack.Content = _lyricsEditorRaw ? IslandLocale.T("media.rawLyrics","Оригинал текста") : IslandLocale.T("settings.lyrics","Текст песни");
+            SyncLyricsEditorNote();
+        }
+        if(_panel==Panel.LyricsSources && LoadedPage(View.LyricsSources)) RefreshLyricsSourcePanel();
+        if (_media.HasTrack && !PrivateMusic && !HoldingCallTrack && LoadedPage(View.MediaBig))
+        {
+            if(!_likeBusy){
+                if(_likeTarget is {} target) SetTrackHeart(target,false);
+                else if(_likeSnapshot!=null) ShowPendingHeart();
+            }
+            if (_trackLikeFeedbackUntil>0) TrackHeartFeedback.Text=_trackLikeFeedback.Failure;
+            if (string.IsNullOrWhiteSpace(_media.Artist)) ArtistBig.Text = _sourceName.Length == 0 ? UnknownArtist : _sourceName+" · "+UnknownArtist;
+            if (string.IsNullOrWhiteSpace(_media.Title)) TitleBig.Text = _media.Name;
+        }
+    }
+
+    void PlayerSource_ToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        if (PrivateMusic || !_media.HasTrack) { e.Handled = true; return; }
+        string name = SourceApp.Name(_media.Source);
+        string timing = _media.PositionQuality switch
+        {
+            PositionQuality.MediaSession => IslandLocale.T("media.sourceWindows", "Время из медиасессии Windows"),
+            PositionQuality.PlayerBar => IslandLocale.T("media.sourcePlayer", "Время из плеера"),
+            PositionQuality.Estimated => IslandLocale.T("media.timeEst", "Время приблизительное"),
+            _ => IslandLocale.T("media.timeMissing", "Приложение не передало позицию")
+        };
+        PlayerTrackHeader.ToolTip = string.IsNullOrWhiteSpace(name) ? timing : name + "\n" + timing;
+    }
+
     void OnMediaChanged()
     {
+        SyncDucking();
         if (!_seekLoop.Running) WakeSeek();
         RefreshIntegrationPlayback();
+        UpdateMiniProgress();
         if (HoldingCallTrack)
         {
             UpdateView();
@@ -87,7 +135,7 @@ public partial class MainWindow
         if (_media.IsPlaying || turned) _lastPlayedAt = DateTime.UtcNow;
 
         bool skipped = newTrack && _clock.Elapsed.TotalSeconds - _skipAt < SkipMemorySeconds;
-        if (_media.HasTrack && !CallMediaEnabled && (turned || newTrack && (_media.IsPlaying || skipped)))
+        if (!ClockPill && _media.HasTrack && !CallMediaEnabled && (turned || newTrack && (_media.IsPlaying || skipped)))
             EnqueueNotification(View.Toast, ToastSeconds, () =>
             {
                 ToastTitle.Text = title;
@@ -96,6 +144,8 @@ public partial class MainWindow
                 && (turned || skipped || _media.IsPlaying) && _media.Name == title && _media.Artist == trackArtist && _media.Source == source);
         if (_activeNotification is not { View: View.Toast, IsRelevant: { } relevant } || relevant())
             SyncMediaCover();
+        SyncTrackAccent();
+        SyncRim();
         TrackLyrics();
         UpdateView();
         UpdateLyric();
@@ -103,10 +153,15 @@ public partial class MainWindow
 
     void SyncMediaCover()
     {
-        if (ReferenceEquals(_cover, _media.Art)) return;
-        _cover = _media.Art;
+        EnsureCustomCover();
+        var next = _media.HasTrack && _customArt!=null && (Settings.ReplaceCover || _media.Art==null)
+            ? _customArt.Frames[0] : _media.Art;
+        if (ReferenceEquals(_cover,next)) { RunCoverFrames(); return; }
+        _frameIndex=0;
+        _coverTimer.Stop();
+        _cover = next;
         Art.Show(_cover);
-        SyncAccent();
+        RunCoverFrames();
     }
 
     static void SwapIcons(FrameworkElement leave, FrameworkElement enter, bool animate)
@@ -138,7 +193,7 @@ public partial class MainWindow
 
     void SyncRim()
     {
-        bool music = _media.HasTrack && (_cover != null || Settings.Accent != null) && (IsMediaActive || _view == View.MediaBig);
+        bool music = _media.HasTrack && (_media.Art != null || Settings.Accent != null) && (IsMediaActive || _view == View.MediaBig);
         bool obs = _view is View.Record or View.RecordSet or View.RecordBig;
         Color? tint = Settings.Rim && (music || obs) ? AccentColor : null;
         if (tint == _rimColor) return;
@@ -158,8 +213,19 @@ public partial class MainWindow
         StartShapeLoop();
     }
 
+    void SyncTrackAccent()
+    {
+        // The displayed cover may stay the same (for example a custom GIF) as the song changes.
+        // Follow the current track's palette independently of the displayed image.
+        Color[] palette = _media.Palette;
+        if (_appliedTrackPalette is { } applied &&
+            (ReferenceEquals(applied, palette) || applied.AsSpan().SequenceEqual(palette))) return;
+        SyncAccent();
+    }
+
     void SyncAccent(bool animate = true)
     {
+        _appliedTrackPalette = _media.Palette;
         Duration time = animate ? TintTime : Ms(0);
         _accentBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(AccentColor, time));
         Color[] palette = Settings.Accent is { } own ? CoverPalette.Around(own) : _media.Palette;
@@ -171,6 +237,8 @@ public partial class MainWindow
         if (LoadedPage(View.Look)) foreach (RadioButton tile in BackdropStrip.Children) ((BackdropPreview)tile.Content).Tint(palette);
         SyncSeekAccent();
         SyncCompactTrackAccent();
+        SyncMiniProgressTint();
+        SyncRim();
         PublishWeather();
     }
 
@@ -188,9 +256,11 @@ public partial class MainWindow
         LyricFxPaint.Outline = color;
         LyricA.SetAccent(color);
         LyricB.SetAccent(color);
+        _karaokePage?.SetSynchronizedTextColor(color);
         if (colorChanged && _playerRows.TryGetValue(_playerIndex, out var currentLine))
             currentLine.Row.InvalidateVisual();
         SeekWave.Tint = color;
+        SeekIosBar.Tint(color);
         SeekTrackShape.Tint(color);
         SeekPlain.Accent = SeekLines.Accent = new SolidColorBrush(color);
     }
@@ -327,9 +397,15 @@ public partial class MainWindow
         _media.Next();
     }
 
+    internal static bool IsPlayerCoverNavigation(bool pressed, bool mediaBig, bool beganOnCover, bool arsound) =>
+        pressed && mediaBig && (!arsound || beganOnCover);
+
     void Art_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_pressed || _view != View.MediaBig) return;
+        // ARSound likes must not be reinterpreted as a cover press.
+        // For this source require a genuine MediaBig cover gesture before activating its window.
+        if (!IsPlayerCoverNavigation(_pressed, _view == View.MediaBig, _pressedCoverView == View.MediaBig,
+            SourceApp.DesktopMusicService(_media.Source) == "ARSound")) return;
         _pressed = false;
         e.Handled = true;
         if (EndCoverPress() != View.MediaBig) UpdateTargets();

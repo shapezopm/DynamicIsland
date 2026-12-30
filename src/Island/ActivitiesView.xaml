@@ -68,7 +68,7 @@
             <RowDefinition/>
         </Grid.RowDefinitions>
         <local:RowList>
-            <Button Content="ТЕКУЩИЕ ОПЕРАЦИИ" Style="{DynamicResource BackButton}" Click="Back_Click"/>
+            <Button Content="ТЕКУЩИЕ ОПЕРАЦИИ" local:ShellLocale.Key="menu.operations" Style="{DynamicResource BackButton}" Click="Back_Click"/>
         </local:RowList>
         <TextBlock x:Name="Hint" Grid.Row="1" Margin="12,0" TextWrapping="Wrap" FontSize="13"
                    VerticalAlignment="Center" Foreground="{DynamicResource Dim}"/>

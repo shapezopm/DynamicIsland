@@ -17,6 +17,7 @@ sealed class ShelfTile : Grid
     readonly Border _frame;
     readonly ScaleTransform _frameScale = new(1, 1);
     readonly Border _cross;
+    readonly TextBlock _caption;
 
     public ShelfTile(Shelf.Item item)
     {
@@ -41,9 +42,9 @@ sealed class ShelfTile : Grid
         RenderOptions.SetBitmapScalingMode(_frame, BitmapScalingMode.HighQuality);
         Children.Add(_frame);
 
-        var name = new TextBlock
+        var name = _caption = new TextBlock
         {
-            Text = item.IsTextNote ? "Заметка · " + NoteTime(item.Name) : item.Name,
+            Text = item.IsTextNote ? IslandLocale.F("system.note","Заметка · {0}",NoteTime(item.Name)) : item.Name,
             FontSize = 10.5,
             Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -77,16 +78,23 @@ sealed class ShelfTile : Grid
         Children.Add(_cross);
 
         Cursor = Cursors.Hand;
-        ToolTip = item.IsTextNote ? "Открыть и редактировать текст" : item.Name;
+        ToolTip = item.IsTextNote ? IslandLocale.T("system.editText","Открыть и редактировать текст") : item.Name;
         MouseEnter += (_, _) => SetHovered(true);
         MouseLeave += (_, _) => SetHovered(false);
         ShowPicture();
     }
 
     public Shelf.Item Item { get; }
+    internal void RefreshLocale()
+    {
+        _caption.Text = Item.IsTextNote ? IslandLocale.F("system.note","Заметка · {0}",NoteTime(Item.Name)) : Item.Name;
+        if (Item.IsTextNote && Item.TextPreview.Length == 0 && _frame.Child is TextBlock note) note.Text = IslandLocale.T("system.textNote","Текстовая заметка");
+        var title = Item.IsTextNote ? IslandLocale.T("system.editText","Открыть и редактировать текст") : Item.Name;
+        ToolTip = title + "\n" + IslandLocale.T("system.carry","Ctrl + клик — взять без удержания") + "\n" + IslandLocale.T("system.dropCancel","Клик — положить · Esc или ПКМ — отменить");
+    }
     public static double WidthFor(Shelf.Item item) => item.IsTextNote ? 144 : TileWidth;
 
-    static string NoteTime(string name) => name.Length >= 24 ? name.Substring(16, 5).Replace('-', ':') : "Текст";
+    static string NoteTime(string name) => name.Length >= 24 ? name.Substring(16, 5).Replace('-', ':') : IslandLocale.T("system.text","Текст");
 
     public event Action<ShelfTile>? Removed;
 
@@ -99,7 +107,7 @@ sealed class ShelfTile : Grid
             _frame.BorderThickness = new Thickness(1);
             _frame.Child = new TextBlock
             {
-                Text = Item.TextPreview.Length > 0 ? Item.TextPreview : "Текстовая заметка",
+                Text = Item.TextPreview.Length > 0 ? Item.TextPreview : IslandLocale.T("system.textNote","Текстовая заметка"),
                 FontSize = 11, LineHeight = 14, TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(Color.FromRgb(228, 230, 239)),
                 Margin = new Thickness(9, 6, 9, 5), MaxHeight = 42,

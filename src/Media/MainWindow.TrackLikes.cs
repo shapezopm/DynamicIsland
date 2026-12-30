@@ -15,7 +15,7 @@ namespace DynamicIsland;
 
 public partial class MainWindow
 {
-    const string BrowserMusicInstructions = "Установите расширение, вставьте код и нажмите «Подключить». Обновите вкладку с музыкой.";
+    static string BrowserMusicInstructions => IslandLocale.T("media.extensionSteps", "Установите расширение, вставьте код и нажмите «Подключить». Обновите вкладку с музыкой.");
     sealed record LikeTarget(string Service, bool? Liked, BrowserLikes.Track? Browser = null, Uri? SoundCloud = null,
         bool VerifiedAddress = false, SourceApp.DesktopLike? Desktop = null);
 
@@ -60,6 +60,11 @@ public partial class MainWindow
         {
             bridge.Start();
             _browserLikes = bridge;
+            bridge.DownloadComplete += QueueDownload;
+            bridge.BufferChanged += (id,sample) => Dispatcher.InvokeAsync(() =>
+            {
+                if (_browserLikes == bridge || sample == null) _media.BrowserBuffer(id,sample);
+            });
             bridge.Changed += () => Dispatcher.BeginInvoke(() =>
             {
                 if (_browserLikes != bridge) return;
@@ -115,8 +120,8 @@ public partial class MainWindow
         SetIntegrationStatus("Браузер", status, showExtension ? _green : _nativeBrowserLikes ? _orange : BrushResource("Faint"));
         if (LoadedPage(View.BrowserMusic))
         {
-            BrowserMusicStatus.Text = showExtension ? "Браузер подключён" : _browserLikes is null
-                ? "Подключение недоступно" : "Ожидает подключения";
+            BrowserMusicStatus.Text = showExtension ? IslandLocale.T("media.webConnected", "Браузер подключён") : _browserLikes is null
+                ? IslandLocale.T("media.unavailable", "Подключение недоступно") : IslandLocale.T("media.waiting", "Ожидает подключения");
             BrowserMusicStatusDot.Fill = showExtension ? _green : BrushResource("Faint");
             BrowserMusicCopy.IsEnabled = _browserLikes is not null;
         }
@@ -130,9 +135,9 @@ public partial class MainWindow
             Settings.BrowserLikesCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         if (_browserLikes is null) StartBrowserLikes();
         RefreshBrowserLikesStatus();
-        BrowserMusicCopy.Content = "Скопировать код";
-        SetBrowserMusicHint(_browserLikes is null
-            ? "Не удалось запустить подключение. Проверьте, свободен ли локальный порт 47616."
+        MediaCopyCaption(BrowserMusicCopy,"media.codeCopy","Скопировать код");
+        SetBrowserMusicHint(_browserLikes is null ? "media.portBusy" : "media.extensionSteps", _browserLikes is null
+            ? IslandLocale.T("media.portBusy", "Не удалось запустить подключение. Проверьте, свободен ли локальный порт 47616.")
             : BrowserMusicInstructions, error: _browserLikes is null);
         ShowPanel(Panel.BrowserMusic);
     }
@@ -146,21 +151,30 @@ public partial class MainWindow
         try
         {
             Clipboard.SetText(Settings.BrowserLikesCode);
-            BrowserMusicCopy.Content = "Код скопирован";
-            SetBrowserMusicHint(BrowserMusicInstructions);
+            MediaCopyCaption(BrowserMusicCopy,"media.codeCopied","Код скопирован");
+            SetBrowserMusicHint("media.extensionSteps",BrowserMusicInstructions);
             return true;
         }
         catch (System.Runtime.InteropServices.ExternalException ex)
         {
             App.Log(ex);
-            BrowserMusicCopy.Content = "Скопировать код";
-            SetBrowserMusicHint("Не удалось скопировать код. Повторите нажатие.", error: true);
+            MediaCopyCaption(BrowserMusicCopy,"media.codeCopy","Скопировать код");
+            SetBrowserMusicHint("media.copyFailed",IslandLocale.T("media.copyFailed", "Не удалось скопировать код. Повторите нажатие."), error: true);
             return false;
         }
     }
 
-    void SetBrowserMusicHint(string message, bool error = false)
+    static void MediaCopyCaption(Button button,string key,string fallback)
     {
+        ShellLocale.SetKey(button,key);
+        var text=IslandLocale.T(key,fallback);
+        button.Content=text;
+        AutomationProperties.SetName(button,text);
+    }
+
+    void SetBrowserMusicHint(string key,string message, bool error = false)
+    {
+        ShellLocale.SetKey(BrowserMusicHint,key);
         BrowserMusicHint.Text = message;
         BrowserMusicHint.Foreground = error ? _red : _dim;
     }
@@ -171,7 +185,7 @@ public partial class MainWindow
     void BrowserMusicGuide_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        BrowserGuideCopy.Content = "Скопировать код";
+        MediaCopyCaption(BrowserGuideCopy,"media.codeCopy","Скопировать код");
         BrowserGuideError.Visibility = Visibility.Collapsed;
         ShowPanel(Panel.BrowserMusicGuide);
     }
@@ -193,7 +207,8 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception ex)
         {
             App.Log(ex);
-            BrowserGuideError.Text = "Не удалось открыть папку расширения.";
+            BrowserGuideError.Tag="media.extensionFolder";
+            BrowserGuideError.Text = IslandLocale.F("media.openFail","Не удалось открыть: {0}",IslandLocale.T("media.extensionFolder", "Папка расширения"));
             BrowserGuideError.Visibility = Visibility.Visible;
         }
     }
@@ -202,7 +217,8 @@ public partial class MainWindow
     {
         e.Handled = true;
         bool copied = TryCopyBrowserMusicCode();
-        BrowserGuideCopy.Content = BrowserMusicCopy.Content;
+        MediaCopyCaption(BrowserGuideCopy,copied?"media.codeCopied":"media.codeCopy",copied?"Код скопирован":"Скопировать код");
+        BrowserGuideError.Tag="media.copyFailed";
         BrowserGuideError.Text = copied ? "" : BrowserMusicHint.Text;
         BrowserGuideError.Visibility = copied ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -264,7 +280,10 @@ public partial class MainWindow
                     if (desktop.Service == "Spotify" && desktop.Liked is null && refreshingDesktop &&
                         _likeTarget?.Desktop?.Window == desktop.Window)
                         desktop = desktop with { Liked = _likeTarget.Liked };
-                    target = new(desktop.Service, desktop.Liked, Desktop: desktop);
+                    if (SourceApp.CanActOnDesktopLike(desktop.Service, desktop.Liked))
+                        target = new(desktop.Service, desktop.Liked, Desktop: desktop);
+                    else
+                        RecognizeLikeService(track, desktopService, "heart-state");
                 }
                 else RecognizeLikeService(track, desktopService, "player-control");
             }
@@ -388,11 +407,12 @@ public partial class MainWindow
         SoundCloudHeart.Opacity = _trackLikeFeedback.Confirmed.HasValue ? 1 : .62;
         SoundCloudHeart.ToolTip = _trackLikeFeedback.Failure ?? (_likeBlocked switch
         {
-            "sign-in" => $"Войди в аккаунт · {_likeService}",
-            "player-control" => $"Кнопка «Нравится» пока недоступна · {_likeService}",
-            _ => $"Жду подтверждения текущего трека · {_likeService}",
+            "sign-in" => IslandLocale.T("media.signIn", "Войди в аккаунт") + " · " + _likeService,
+            "heart-state" => IslandLocale.T("media.heartWait", "Жду состояния сердечка в плеере") + " · " + _likeService,
+            "player-control" => IslandLocale.T("media.likeUnavailable", "Кнопка «Нравится» пока недоступна") + " · " + _likeService,
+            _ => IslandLocale.T("media.trackConfirm", "Жду подтверждения текущего трека") + " · " + _likeService,
         });
-        AutomationProperties.SetName(SoundCloudHeart, "Понравившиеся");
+        AutomationProperties.SetName(SoundCloudHeart, IslandLocale.T("media.favorites", "Понравившиеся"));
         AutomationProperties.SetItemStatus(SoundCloudHeart, (string)SoundCloudHeart.ToolTip);
     }
 
@@ -404,13 +424,15 @@ public partial class MainWindow
 
     async void SoundCloudHeart_Click(object sender, RoutedEventArgs e)
     {
+        // This is a local player action, not the cover/source navigation gesture.
+        if (SourceApp.DesktopMusicService(_media.Source) == "ARSound") e.Handled = true;
         if (_likeBusy || !_media.HasTrack ||
             _likeSnapshot is not { } track || !track.SameIdentity(_media.Snapshot)) return;
         bool spotify = SourceApp.DesktopMusicService(track.SourceApp) == "Spotify";
         if (spotify && _likeTarget?.Browser is null && _browserLikes?.SpotifyConnected != true &&
             !SourceApp.IsSpotifyForeground(track.SourceApp))
         {
-            SoundCloudHeart.ToolTip = "Spotify в фоне · открой плеер, чтобы изменить лайк";
+            SoundCloudHeart.ToolTip = IslandLocale.T("media.changeLikeSpotify", "Spotify в фоне · открой плеер, чтобы изменить лайк");
             AutomationProperties.SetItemStatus(SoundCloudHeart, (string)SoundCloudHeart.ToolTip);
             return;
         }
@@ -422,7 +444,7 @@ public partial class MainWindow
         _trackLikeFeedback.Begin(track);
         HideTrackLikeFeedback();
         SoundCloudHeart.IsEnabled = false;
-        SoundCloudHeart.ToolTip = "Обновляю понравившиеся…";
+        SoundCloudHeart.ToolTip = IslandLocale.T("media.likeUpdating", "Обновляю понравившиеся…");
         AutomationProperties.SetItemStatus(SoundCloudHeart, (string)SoundCloudHeart.ToolTip);
         long start = Stopwatch.GetTimestamp();
         bool? desired = null;
@@ -463,7 +485,8 @@ public partial class MainWindow
             }
             else if (target.Desktop is { } desktop)
             {
-                var response = await Task.Run(() => SourceApp.ChangeDesktopLikeAsync(track, desktop, desired));
+                var response = await Task.Run(() => SourceApp.ChangeDesktopLikeAsync(track, desktop, desired,
+                    () => Dispatcher.InvokeAsync(() => _media.IsCurrentArsoundLikeTrackAsync(track)).Task.Unwrap()));
                 if (response?.Liked is not null) result = target with { Liked = response.Liked, Desktop = response };
             }
             else if (target.SoundCloud is { } address)
@@ -539,9 +562,9 @@ public partial class MainWindow
         SoundCloudHeart.Opacity = _trackLikeFeedback.Confirmed.HasValue ? 1 : .62;
         string label = target.Liked switch
         {
-            true => $"Убрать из понравившихся · {target.Service}",
-            false => $"Добавить в понравившиеся · {target.Service}",
-            null => $"Переключить «Понравившиеся» · {target.Service}",
+            true => IslandLocale.T("media.likeRemove", "Убрать из понравившихся") + " · " + target.Service,
+            false => IslandLocale.T("media.likeAdd", "Добавить в понравившиеся") + " · " + target.Service,
+            null => IslandLocale.T("media.likeToggle", "Переключить «Понравившиеся»") + " · " + target.Service,
         };
         SoundCloudHeart.ToolTip = _trackLikeFeedback.Failure ?? label;
         AutomationProperties.SetName(SoundCloudHeart, label);

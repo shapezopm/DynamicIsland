@@ -21,10 +21,98 @@ static class Smoke
     {
         try
         {
+            var probeArgs=Environment.GetCommandLineArgs();
+            if(probeArgs.Contains("--holiday-render-opt"))return HolidayRenderOptimizationProbe.Run(probeArgs);
+            if(probeArgs.Contains("--holiday-check"))return HolidayProbe.Run(probeArgs);
+            if(probeArgs.Contains("--guide-check")||probeArgs.Contains("--guide-profile"))return HolidayProbe.Run(probeArgs);
+            if (probeArgs.Contains("--arsound-like-probe")) return ArsoundLikeProbe.Run();
+            if (probeArgs.Contains("--arsound-like-readonly")) return ArsoundLikeProbe.Live();
+            if (probeArgs.Contains("--browser-buffer-probe"))
+            {
+                var sample = new BrowserLikes.BufferSignal("waiting", "Track", 24, 180, 4, 0,
+                    "fixture-1", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "gecko", "Artist");
+                bool Matches(BrowserLikes.BufferSignal value, bool owner = false)
+                    => MediaService.MatchesBrowserBuffer(value, "Track", "Artist", 180, 23, true, owner);
+                Check(Matches(sample), "Browser buffer matches current media identity");
+                Check(!Matches(sample with { Title = "Track (remix)" }), "Title substring cannot seize browser buffer");
+                Check(!Matches(sample with { Artist = "Other" }, true), "Owner still must match artist after changing track");
+                Check(!Matches(sample with { Duration = 240 }), "Different duration rejects same-name media");
+                Check(!Matches(sample with { Position = 65 }), "Position disambiguates a same-title tab");
+                Check(Matches(sample with { Position = 65 }, true), "Bound element can seek without losing buffer ownership");
+                Check(!Matches(sample with { Position = double.NaN }) && !Matches(sample with { Position = 200 }),
+                    "Invalid or out-of-range clock signals ignored");
+                return 0;
+            }
+            if (probeArgs.Contains("--smart-check"))
+            {
+                Check(ActivityService.IsCompletedRename("music.mp3.crdownload","music.mp3") &&
+                    ActivityService.IsCompletedRename("test.part","test.txt") &&
+                    !ActivityService.IsCompletedRename("test.part","test.crdownload") &&
+                    !ActivityService.IsCompletedRename("report.txt","file.txt"), "Finished browser downloads only");
+                Check(AudioService.DuckLevel(.8f, 0) == .8f && AudioService.DuckLevel(.8f, 2) == .4f &&
+                    AudioService.DuckLevel(.8f, 3) == .2f, "Relative session volume");
+                bool warned = false;
+                Check(MainWindow.LowBatteryDue(20,false,2,ref warned) &&
+                    !MainWindow.LowBatteryDue(19,false,2,ref warned) && !MainWindow.LowBatteryDue(21,false,2,ref warned) &&
+                    !MainWindow.LowBatteryDue(15,true,2,ref warned) && MainWindow.LowBatteryDue(14,false,2,ref warned)
+                    && !MainWindow.LowBatteryDue(5,false,0,ref warned), "Battery threshold, hysteresis, charging and disabled state");
+                Check(MediaService.SessionArtist("Singer","Group") == "Singer" && MediaService.SessionArtist(" ","Group") == "Group",
+                    "Session artist fallback");
+                return 0;
+            }
+            if(probeArgs[1..] is ["--rustify-roundtrip",var songName,var artistName])
+            {
+                var track=new TrackSnapshot(songName,artistName,"","Rustify.exe",1,1,default,default);
+                var before=SourceApp.ReadDesktopLike(track,default);
+                if(before?.RustifyUri==null || before.Liked==null) throw new Exception("No matching Rustify bridge");
+                try
+                {
+                    var changed=SourceApp.ChangeDesktopLikeAsync(track,before,!before.Liked).GetAwaiter().GetResult();
+                    Check(changed?.Liked==!before.Liked,"Rustify confirmed change");
+                }
+                finally
+                {
+                    var restored=SourceApp.ChangeDesktopLikeAsync(track,before,before.Liked).GetAwaiter().GetResult();
+                    Check(restored?.Liked==before.Liked,"Rustify confirmed restore");
+                }
+                return 0;
+            }
+            if(probeArgs[1..] is ["--art-probe",var title,var artist])
+            {
+                var track=new TrackSnapshot(title,artist,"","Rustify.exe",1,1,default,default);
+                var like=SourceApp.ReadDesktopLike(track,CancellationToken.None);
+                Console.WriteLine("Rustify "+like);
+                var song=LyricsNormalizer.Normalize("Song","Artist");
+                Check(CoverFallback.Matches(song,"Song","Artist",100,101)
+                    && !CoverFallback.Matches(song,"Song","Different",100,101)
+                    && !CoverFallback.Matches(song,"Song (Remix)","Artist",100,101)
+                    && !CoverFallback.Matches(song,"Song","Artist",180,101),"cover match filters");
+                using var art=CoverFallback.FindAsync("я не в порядке","cardinparis",default,101).GetAwaiter().GetResult();
+                Check(art?.Length>500,"Deezer cover");
+                string path=Path.GetTempFileName();
+                try {
+                    File.WriteAllBytes(path,Convert.FromHexString("47494638396101000100800000000000FFFFFF21F904000A0000002C000000000100010000020244010021F904000F0000002C00000000010001000002024C01003B"));
+                    var gif=CustomArtwork.Decode(path,default);
+                    Check(gif.Frames.Length==2 && gif.Delays[1]==150 && gif.Frames.All(x=>x.IsFrozen),"GIF timing");
+                    File.WriteAllBytes(path,art!.ToArray());
+                    Check(CustomArtwork.Decode(path,default).Frames.Length==1,"JPEG decode");
+                } finally {File.Delete(path);}
+                Check(like!=null,"live Rustify button");
+                return 0;
+            }
             AppContext.SetSwitch("DynamicIsland.Comparison", true);
             Check(ReleaseNotes.Plain("### Версия\n- **Новое**\n![снимок](https://example.org/a.png)\n<img src='a.gif'>\n[Описание](https://example.org)") ==
                 "Версия\n• Новое\n\nОписание", "release notes text only");
             var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+        
+            if (probeArgs.Contains("--karaoke-timing-probe") || probeArgs.Contains("--mini-progress-probe") || probeArgs.Contains("--colors-check") || probeArgs.Contains("--glass-production-pixels-probe")) return WindowProbe.RunIconPacks();
+            if (Environment.GetCommandLineArgs().Contains("--glass-visible-pixels-probe")) return GlassVisiblePixelsProbe.Run();
+            if (Environment.GetCommandLineArgs().Contains("--backdrop-recovery-probe")) return BackdropRecoveryProbe.Run().GetAwaiter().GetResult();
+            if (Environment.GetCommandLineArgs().Contains("--winrt-glass-lifetime-probe")) return WinRtLifetimeProbe.GlassLifetime();
+            if (Environment.GetCommandLineArgs().Contains("--winrt-media-lifetime-probe")) return WinRtLifetimeProbe.ReadOnlyMedia();
+            if (probeArgs.Contains("--rustify-cover-readonly")) return RustifyArtworkProbe.Live();
+            if (probeArgs.Contains("--rustify-cover-fixture")) return RustifyArtworkProbe.Fixture();
+            if (Environment.GetCommandLineArgs().Any(a=>a is "--monitor-stress-probe" or "--dock-opacity-probe" or "--dock-orientation-probe" or "--display-modes-divider-probe" or "--monitor-motion-probe" or "--display-diagram-probe" or "--display-diagram-adaptive-probe" or "--icon-pack-ordering-probe" or "--icon-pack-state-probe" or "--icon-packs-probe" or "--icon-hover-replay-probe" or "--menu-icon-polish-probe")) return WindowProbe.RunIconPacks();
             if (Environment.GetCommandLineArgs().Contains("--brightness-report-probe")) return BrightnessReportProbe.Run();
             if (Environment.GetCommandLineArgs().Contains("--brightness-shell-probe")) return BrightnessShellProbe.Run();
             if (Environment.GetCommandLineArgs().Contains("--brightness-layout-probe")) return BrightnessLayoutProbe.Run();
@@ -165,10 +253,9 @@ static class Smoke
             var displays = Native.Displays();
             Check(displays.Length > 0 && displays[0].Primary, "Win32 display enumeration");
             DisplayInfo[] pair = [displays[0] with { Handle = 1 }, other with { Handle = 2 }];
-            Check(MainWindow.ChooseScreen(pair, "@active", 2, "") == 1, "follow active monitor");
-            Check(MainWindow.ChooseScreen(pair, "@active", 0, "left") == 1, "hold last monitor");
-            Check(MainWindow.ChooseScreen(pair, "left", 1, "") == 1, "pinned monitor");
-            Check(MainWindow.ChooseScreen([pair[0]], "left", 2, "") == 0, "disconnected monitor");
+            Check(MainWindow.ChooseScreen(pair)==0,"Windows primary");
+            Check(MainWindow.ChooseScreen([pair[1],pair[0]])==1,"Windows primary not first");
+            Check(MainWindow.ChooseScreen([pair[1]])==0,"fallback when primary removed");
             Check(ActivityService.FromCaption("explorer", "Выполнено 37%")?.Percent == 37, "Explorer progress");
             Check(ActivityService.FromCaption("7zG", "82 % Extract")?.Percent == 82, "archive progress");
             Check(ActivityService.FromCaption("unknown", "50%") == null, "ignore unrelated windows");
@@ -244,7 +331,9 @@ static class Smoke
             Check(window.MixerPage.Apps.Items.Count==1,"mixer source");
             Invoke("RefreshMixer");
             Check(window.MixerPage.Height >= 140, "audio channels");
-            Check(window.FlexRows.Children.Count == 11 &&
+            Check(window.FlexRows.Children.OfType<Button>().Count() == 5 &&
+                window.FlexRows.Children.OfType<Border>().Count() == 1 &&
+                window.FlexRows.Children.OfType<TextBlock>().Single().Text == "РЕЖИМ РАБОТЫ" &&
                 window.FlexRows.Children.OfType<RadioButton>().Select(b => b.Tag.ToString()).SequenceEqual(new[]{"Normal","Game","Economy"}),
                 "screen page and three work modes");
             Check(Settings.ResolveMode(-1,true,true)==IslandMode.Game &&
@@ -270,7 +359,7 @@ static class Smoke
             var displayField = typeof(MainWindow).GetField("_displays",BindingFlags.NonPublic|BindingFlags.Instance)!;
             displayField.SetValue(window,new[] { displays[0],other });
             Invoke("RefreshFlex");
-            Invoke("BuildScreens",true);
+            Settings.Everywhere=true; Invoke("BuildScreens");
             var mirrors = app.Windows.Cast<Window>().Where(w=>w.Title.StartsWith("Dynamic Island ·")).ToArray();
             Check(mirrors.Length==1 && mirrors[0].IsVisible,"secondary island window");
             Invoke("CloseScreens");
@@ -278,7 +367,7 @@ static class Smoke
             var profiles = (System.Collections.IDictionary)typeof(MainWindow).GetField("_layouts",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)!;
             var roleType=typeof(MainWindow).GetNestedType("Role",BindingFlags.NonPublic)!;
             profiles[other.Id]=Enum.Parse(roleType,"Notices, Clock");
-            Invoke("BuildScreens",false);
+            Settings.Everywhere=false; Invoke("BuildScreens");
             Check(app.Windows.Cast<Window>().Any(w=>w.IsVisible && w.Title.EndsWith("· Часы")),"per-monitor clock");
             window.NoticeTitle.Text="Test";
             window.NoticeText.Text="Notification";
@@ -289,10 +378,10 @@ static class Smoke
             profiles.Clear();
             Invoke("PickScreen");
             Check(window.DisplayMap.Children.Count==2 && window.ScreenOptions.Children.Count==6,"unified monitor picker");
-            var preference=Settings.Display;
+            int preference=Settings.Layout(pair[1].Id);
             ((Button)window.DisplayMap.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(Settings.Display==preference && window.ScreenPicker.Visibility==Visibility.Visible &&
-                window.ScreenPickerBack.Content.ToString()!.Contains("ЭКРАН 2"),"select without moving island");
+            Check(Settings.Layout(pair[1].Id)==(preference^1) && window.ScreenPicker.Visibility==Visibility.Visible &&
+                window.ScreenPickerBack.Content.ToString()!.Contains("ЭКРАН 2"),"select and change visibility without moving island");
             Check(window.ScreenOptions.Children.Count==6,"six cards and separate main island");
             Invoke("CloseScreenPicker");
             displayField.SetValue(window,displays);
@@ -326,7 +415,7 @@ static class Smoke
             DisplayInfo[] example = [
                 new("center",new Rect(0,0,1920,1200),true){Number=1},
                 new("left",new Rect(-1920,120,1920,1080),false){Number=2},
-                new("portrait",new Rect(1920,-360,1080,1920),false){Number=3,Anchor=2}];
+                new("portrait",new Rect(1920,-360,1080,1920),false){Number=3}];
             var trackTest=new TrackSnapshot("Новый день","Автор","","test",1,1,new TrackDuration(TimeSpan.FromSeconds(200),DurationOrigin.MediaSession),PositionQuality.MediaSession);
             LyricsCandidate sampleLyrics=new("test",1,"Новый день","Автор","",207,180,
                 [new(TimeSpan.FromSeconds(4),"Начало"),new(TimeSpan.FromSeconds(180),"Конец")],null,false){HasValidSync=true};
@@ -343,18 +432,21 @@ static class Smoke
             karaoke.Fill(TimeSpan.FromSeconds(10));
             karaoke.UpdateTime(TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(28));
             Render(karaoke);
-            Check(karaoke.Rows.Children.Count==7 && ((KaraokeLyric)((Button)karaoke.Rows.Children[2]).Content).Progress==.5,"karaoke timed fill");
+            var verseEnd = LyricTiming.EndFor(verse, 2, new TrackDuration(TimeSpan.FromSeconds(28),DurationOrigin.MediaSession),0);
+            double verseFill = LyricTiming.Progress(TimeSpan.FromSeconds(10), verse[2].Time, verseEnd);
+            Check(karaoke.Rows.Children.Count==7 && Math.Abs(((KaraokeLyric)((Button)karaoke.Rows.Children[2]).Content).Progress-verseFill)<.00001
+                && verseFill>.5,"karaoke timed fill uses the shared phrase end");
             double initialX=karaoke.Played.Width;
             karaoke.AdvanceRail(TimeSpan.FromSeconds(10.016),TimeSpan.FromSeconds(28),.016,true);
             Check(karaoke.Played.Width>initialX && karaoke.Played.Width-initialX<1,"subpixel karaoke progress");
             karaoke.AdvanceRail(TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(28),.016,false);
-            var styleField=typeof(Settings).GetField("_karaokeMd3",BindingFlags.Static|BindingFlags.NonPublic)!;
+            var styleField=typeof(Settings).GetField("_karaokeRailStyle",BindingFlags.Static|BindingFlags.NonPublic)!;
             var savedStyle=styleField.GetValue(null);
             try {
                 var many=Enumerable.Range(0,40).Select(n=>new LyricsService.Line(TimeSpan.FromSeconds(4*n),phrases[n%7]+" — долгая строка на всю ширину")).ToArray();
                 karaoke.Update("Ветер — Утро",true,false,TimeSpan.FromSeconds(160),TimeSpan.FromSeconds(60),15,many);
                 foreach(bool md in new[]{true,false}){
-                    styleField.SetValue(null,md);
+                    styleField.SetValue(null,md ? KaraokeRailStyle.Md3 : KaraokeRailStyle.Ordinary);
                     karaoke.UpdateTime(TimeSpan.FromSeconds(60),TimeSpan.FromSeconds(160));
                     karaoke.Gutter.Opacity=1;
                     Render(karaoke,md?"KaraokeMD3":"KaraokePlain");
@@ -432,11 +524,11 @@ static class Smoke
                 key?.DeleteValue($"IslandSlot.{unique}.32",false);
             }
             var boxes=MainWindow.MapBounds(example);
-            Check(MainWindow.MapDrop(boxes,new Point(boxes[2].Left+3,boxes[2].Top+5))==(2,0) &&
-                MainWindow.MapDrop(boxes,new Point(boxes[1].Right-2,boxes[1].Top+6))==(1,2) &&
-                MainWindow.MapDrop(boxes,new Point(-9,-5))==(-1,-1),"map move slots and cancel");
+            Check(MainWindow.MapDrop(boxes,new Point(boxes[2].Left+3,boxes[2].Top+5))==2 &&
+                MainWindow.MapDrop(boxes,new Point(boxes[1].Right-2,boxes[1].Top+6))==1 &&
+                MainWindow.MapDrop(boxes,new Point(-9,-5))==-1,"map drop selects the monitor or cancels");
             Check(boxes[1].Right<boxes[0].Left && boxes[0].Right<boxes[2].Left && boxes[2].Height>boxes[2].Width && boxes[2].Top<boxes[0].Top,"physical monitor geometry");
-            Check(example[2].IslandCenter(1).X>example[2].Center.X && example[2].IslandCenter(2).X==example[2].Center.X,"portrait safe anchor");
+            Check(example[2].ActivitySlotCenter(2,1).X>example[2].Center.X && example[2].ActivitySlotCenter(2,2).X==example[2].Center.X,"satellite activity slots respect portrait bounds");
             displayField.SetValue(window,example);
             profiles["portrait"]=Enum.Parse(roleType,"Clock");
             profiles["left"]=Enum.Parse(roleType,"Weather, Discord");
@@ -448,7 +540,7 @@ static class Smoke
             Render(window.FlexView,"MonitorMap");
             ((Button)window.DisplayMap.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.ScreenOptions.BeginAnimation(UIElement.OpacityProperty,null);
-            Check(window.PinMonitor.Content.ToString()!.Contains("3") && window.ScreenOptions.Children.Count==6,"portrait controls inline");
+            Check(window.ScreenPickerBack.Content.ToString()!.Contains("ЭКРАН 3") && window.ScreenOptions.Children.Count==6,"portrait controls inline");
             Render(window.FlexView,"Portrait");
             Invoke("ScreenPickerBack_Click",window,new RoutedEventArgs());
             Check(window.FlexRows.Visibility==Visibility.Visible && window.DisplayMap.Children.Count==0,"single back to screens");

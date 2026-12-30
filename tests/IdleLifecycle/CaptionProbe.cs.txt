@@ -1,0 +1,30 @@
+using System.Diagnostics;
+namespace DynamicIsland;
+static class CaptionProbe
+{
+    internal static void Run()
+    {
+        var cache = new CompactTrackCaption();
+        string[] names = ["", " ", " , A ", "Song", "旅・夜", "  S\u00ADo\u200Bng\t  ", "🎆  feat. B ", "\u2060\uFEFF", "Русский\u0003", "Re\u0301"];
+        string[] artists = ["", "artist", "       ", "  О\uFEFFст\u2060ров  ", "彼の名前", "\u0000"];
+        foreach (var n in names) foreach (var a in artists) foreach(bool only in new[]{true,false}) {
+            string expected=Legacy(n,a,only);
+            string actual=cache.Get(n,only?"":a);
+            if(!string.Equals(expected,actual,StringComparison.Ordinal)) throw new Exception("caption parity");
+        }
+        const string name="  Вол\u200Bна / Midnight  ", artist="  Ря\uFEFFдом  ";
+        _=Legacy(name,artist,false);_=cache.Get(name,artist);
+        int count=10000; int guard=0;
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<count;i++) guard+=Legacy(name,artist,false).Length;
+        long before=GC.GetAllocatedBytesForCurrentThread()-start;
+        start=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<count;i++) guard+=cache.Get(name,artist).Length;
+        long after=GC.GetAllocatedBytesForCurrentThread()-start;
+        if(guard==0 || after!=0 || before<=0)throw new Exception("caption allocations");
+        if(cache.Get("Song","Other")!="Other - Song"||cache.Get("Song","")!="Song"||cache.Get("","Other")!="")throw new Exception("source / voice mode / track release");
+        Console.WriteLine($"caption parity={names.Length*artists.Length*2}; calls={count} baselineBytes={before} cachedBytes={after}");
+    }
+    static string Clean(string v)=>string.Concat(v.Where(c=>c is not ('\u00AD' or '\u200B' or '\u2060' or '\uFEFF')&&!char.IsControl(c))).Trim();
+    static string Legacy(string n,string a,bool titleOnly){string t=Clean(n),by=Clean(a);return !titleOnly&&t.Length>0&&by.Length>0?$"{by} - {t}":t;}
+}

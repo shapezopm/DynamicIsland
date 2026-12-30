@@ -131,7 +131,11 @@ public sealed class Toggle : FrameworkElement
         bool on = _share.Target > 0.5;
         EndDrag();
         _row!.ReleaseMouseCapture();
-        if (on != _on) _row.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, _row));
+        if (on != _on)
+        {
+            if (_row is ToggleButton toggle) toggle.SetCurrentValue(ToggleButton.IsCheckedProperty,on);
+            _row.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, _row));
+        }
         Set(_on, true);
     }
 

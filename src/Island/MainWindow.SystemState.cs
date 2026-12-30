@@ -81,10 +81,10 @@ public partial class MainWindow
         }
 
         if (nightLight is bool night && ConfirmedChange(ref _nightLightSlot, night))
-            ShowSystemToggle(Glyph.Moon, "Ночной свет", night);
+            ShowSystemToggle(Glyph.Moon, IslandLocale.T("system.nightLight","Ночной свет"), night);
 
         if (airplane is bool plane && ConfirmedChange(ref _airplaneSlot, plane))
-            ShowSystemToggle(Glyph.Offline, "Режим «в самолёте»", plane);
+            ShowSystemToggle(Glyph.Offline, IslandLocale.T("system.airplane","Режим «в самолёте»"), plane);
     }
 
     // A slow WMI reply must not block animation or accumulate pending reads.
@@ -277,7 +277,7 @@ public partial class MainWindow
         SysIcon.Kind = icon;
         SysIcon.Fill = SysState.Foreground = on ? _indigo : _dim;
         SysTitle.Text = title;
-        SysState.Text = on ? "Вкл." : "Выкл.";
+        SysState.Text = on ? IslandLocale.T("shell.on","Вкл.") : IslandLocale.T("shell.off","Выкл.");
         ShowTransient(View.SystemToggle, FocusSeconds);
 
         IEasingFunction ease = on ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 } : new CubicEase { EasingMode = EasingMode.EaseOut };

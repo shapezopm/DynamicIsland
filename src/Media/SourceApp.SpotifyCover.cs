@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Interop;
@@ -9,18 +10,38 @@ namespace DynamicIsland;
 
 static partial class SourceApp
 {
-    static int _spotifyCoverCapture;
+    static int _spotifyCoverCapture, _rustifyCoverProbe;
+    internal sealed record RustifyArtwork(BitmapSource Image, Color[] Palette, byte[] Hash);
+
+    internal static RustifyArtwork? ReadRustifyArtwork(TrackSnapshot track, CancellationToken token)
+    {
+        if (Interlocked.Exchange(ref _rustifyCoverProbe, 1) != 0) return null;
+        try
+        {
+            var image = ReadSpotifyCover(track, token);
+            if (image is null) return null;
+            token.ThrowIfCancellationRequested();
+            byte[] pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+            return new(image, CoverPalette.Extract(image), SHA256.HashData(pixels));
+        }
+        finally { Volatile.Write(ref _rustifyCoverProbe, 0); }
+    }
 
     internal static BitmapSource? ReadSpotifyCover(TrackSnapshot track, CancellationToken token)
     {
-        if (DesktopMusicService(track.SourceApp) != "Spotify") return null;
+        if (DesktopMusicService(track.SourceApp) is not ("Spotify" or "Rustify")) return null;
         foreach (var window in Windows(track.SourceApp).Where(IsWindowVisible).Take(4))
         {
             token.ThrowIfCancellationRequested();
             if (IsIconic(window)) continue;
             GetWindowThreadProcessId(window, out uint pid);
             if (!OwnsProcess(track.SourceApp, pid)) continue;
-            if (TryReadSpotifyCover(window, track, token) is { } bitmap) return bitmap;
+            try
+            {
+                if (TryReadSpotifyCover(window, track, token) is { } bitmap) return bitmap;
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or ArgumentException) { }
         }
         return null;
     }
@@ -28,6 +49,23 @@ static partial class SourceApp
     static BitmapSource? TryReadSpotifyCover(IntPtr window, TrackSnapshot track, CancellationToken token)
     {
         var root = AutomationElement.FromHandle(window);
+        if (DesktopMusicService(track.SourceApp)=="Rustify")
+        {
+            if (RustifyFooter(root,track) is not { } footer || footer.Artwork.Current.IsOffscreen) return null;
+            var box=footer.Artwork.Current.BoundingRectangle;
+            if (box.IsEmpty || box.Width is <24 or >256 || Math.Abs(box.Width-box.Height)>4) return null;
+            if (Interlocked.Exchange(ref _spotifyCoverCapture,1)!=0) return null;
+            try
+            {
+                int[] before = footer.Artwork.GetRuntimeId();
+                var image=CaptureSpotifyArtwork(window,box);
+                token.ThrowIfCancellationRequested();
+                return image != null && RustifyFooter(root, track) is { } after &&
+                    !after.Artwork.Current.IsOffscreen && after.Artwork.Current.BoundingRectangle == box &&
+                    before.AsSpan().SequenceEqual(after.Artwork.GetRuntimeId()) ? image : null;
+            }
+            finally { Volatile.Write(ref _spotifyCoverCapture,0); }
+        }
         var footerNames = new OrCondition(new PropertyCondition(AutomationElement.NameProperty, "Панель «Сейчас играет»"),
             new PropertyCondition(AutomationElement.NameProperty, "Now Playing Bar", PropertyConditionFlags.IgnoreCase));
         var coverButton = new PropertyCondition(AutomationElement.ClassNameProperty, "main-nowPlayingWidget-coverArtContainer");
@@ -48,13 +86,13 @@ static partial class SourceApp
         return null;
     }
 
-    static BitmapSource? CaptureSpotifyArtwork(IntPtr window, Rect screenBounds)
+    static BitmapSource? CaptureSpotifyArtwork(IntPtr window, Rect screenBounds, int inset = 2)
     {
         if (!GetWindowRect(window, out var rect)) return null;
         int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
         if (width <= 0 || height <= 0 || (long)width * height > 16_000_000) return null;
-        var crop = new Int32Rect((int)Math.Round(screenBounds.X - rect.Left) + 2, (int)Math.Round(screenBounds.Y - rect.Top) + 2,
-            (int)Math.Round(screenBounds.Width) - 4, (int)Math.Round(screenBounds.Height) - 4);
+        var crop = new Int32Rect((int)Math.Round(screenBounds.X - rect.Left) + inset, (int)Math.Round(screenBounds.Y - rect.Top) + inset,
+            (int)Math.Round(screenBounds.Width) - 2*inset, (int)Math.Round(screenBounds.Height) - 2*inset);
         if (crop.X < 0 || crop.Y < 0 || crop.X + crop.Width > width || crop.Y + crop.Height > height) return null;
 
         IntPtr screen = GetDC(IntPtr.Zero);

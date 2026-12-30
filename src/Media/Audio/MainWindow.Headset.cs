@@ -7,8 +7,8 @@ namespace DynamicIsland;
 public partial class MainWindow
 {
     const double HeadsetSeconds = 3.6;
-    const string ConnectedLabel = "Подключено";
-    const string LowChargeLabel = "Низкий заряд";
+    static string ConnectedLabel => IslandLocale.T("media.connected", "Подключено");
+    static string LowChargeLabel => IslandLocale.T("media.lowBattery", "Низкий заряд");
     static readonly string[] EarbudNames = ["pods", "buds"];
     static readonly TimeSpan HeadsetGadgetDelay = TimeSpan.FromMilliseconds(80);
     static readonly TimeSpan HeadsetFillDelay = TimeSpan.FromMilliseconds(250);
@@ -24,6 +24,8 @@ public partial class MainWindow
         if (_ringing || Settings.GameMode) return;
 
         Brush tint = low ? _red : Brushes.White;
+        if (PausedNotice("Devices")) return;
+        HeadsetView.ToolTip = IslandLocale.T("media.output", "Выбрать устройство вывода");
         HeadsetLabel.Text = name;
         HeadsetState.Text = low ? LowChargeLabel : ConnectedLabel;
         HeadsetState.Foreground = low ? _red : _dim;

@@ -9,16 +9,19 @@ sealed class FrameLoop
     readonly double _shortestStep;
     readonly double _longestStep;
     readonly Action<double>? _observeFrame;
+    readonly bool _presentationSteps;
+    TimeSpan? _acceptedRenderTime;
     long _last;
     TimeSpan? _renderTime;
 
     public FrameLoop(Func<double, bool> advance, double shortestStep = 0, double longestStep = 0.05,
-        Action<double>? observeFrame = null)
+        Action<double>? observeFrame = null, bool presentationSteps = false)
     {
         _advance = advance;
         _shortestStep = shortestStep;
         _longestStep = longestStep;
         _observeFrame = observeFrame;
+        _presentationSteps = presentationSteps;
     }
 
     public bool Running { get; private set; }
@@ -28,7 +31,7 @@ sealed class FrameLoop
         if (Running) return;
         Running = true;
         _last = Stopwatch.GetTimestamp();
-        _renderTime = null;
+        _renderTime = _acceptedRenderTime = null;
         CompositionTarget.Rendering += OnRendering;
     }
 
@@ -53,15 +56,32 @@ sealed class FrameLoop
         if (elapsed <= 0 || elapsed < minimum) return;
 
         _last = now;
-        if (!AdvanceSafely(elapsed, subsequent)) Stop();
+        // Sample the shell at the same presentation instant as its WPF content.
+        // Backpressure/eco gates still use real elapsed time, not its prediction.
+        double step = elapsed;
+        if (_presentationSteps)
+        {
+            var stamp = (e as RenderingEventArgs)?.RenderingTime;
+            step = PresentationStep(elapsed, _acceptedRenderTime, stamp);
+            _acceptedRenderTime = stamp;
+        }
+        if (!AdvanceSafely(elapsed, step, subsequent)) Stop();
     }
 
-    bool AdvanceSafely(double elapsed, bool subsequent)
+    internal static double PresentationStep(double elapsed, TimeSpan? previous, TimeSpan? current)
+    {
+        if (previous is not {} a || current is not {} b) return elapsed;
+        double delta = (b - a).TotalSeconds;
+        // A reset, wake, or a new display can invalidate the predicted clock.
+        return delta > 0 && Math.Abs(delta - elapsed) <= 0.050 ? delta : elapsed;
+    }
+
+    bool AdvanceSafely(double elapsed, double step, bool subsequent)
     {
         try
         {
             if (subsequent) _observeFrame?.Invoke(elapsed);
-            return _advance(Math.Min(elapsed, _longestStep));
+            return _advance(Math.Min(step, _longestStep));
         }
         catch (Exception ex)
         {

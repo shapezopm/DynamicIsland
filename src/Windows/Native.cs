@@ -23,7 +23,9 @@ static partial class Native
     const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
     const int MDT_EFFECTIVE_DPI = 0;
     const double DefaultDpi = 96;
-    const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+    const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010,
+        SWP_SHOWWINDOW = 0x0040, SWP_NOOWNERZORDER = 0x0200;
+    const uint GW_HWNDPREV = 3;
     const uint MONITOR_DEFAULTTONEAREST = 2;
     const uint MONITORINFOF_PRIMARY = 1;
     const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_SPACE = 0x20;
@@ -33,7 +35,7 @@ static partial class Native
     const int ClassNameCapacity = 64;
     const int DWMWA_USE_HOSTBACKDROPBRUSH = 17;
     const int DQTYPE_THREAD_CURRENT = 2, DQTAT_COM_STA = 2;
-    static readonly IntPtr HWND_TOPMOST = new(-1);
+    static readonly IntPtr HWND_TOPMOST = new(-1), HWND_NOTOPMOST = new(-2);
     static bool _dispatcherQueueStarted;
     static readonly int ShellMessage = (int)RegisterWindowMessage("SHELLHOOK");
 
@@ -57,6 +59,8 @@ static partial class Native
     struct DISPLAYMODE
     {
         [FieldOffset(68)] public ushort Size;
+        [FieldOffset(72)] public uint Fields;
+        [FieldOffset(84)] public uint DisplayOrientation;
         [FieldOffset(184)] public uint Frequency;
     }
 
@@ -189,6 +193,14 @@ static partial class Native
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
     }
 
+    internal static void IgnoreFullscreenClicks(IntPtr hwnd,bool hidden)
+    {
+        if (hwnd==IntPtr.Zero) return;
+        long style=GetWindowLongPtr(hwnd,GWL_EXSTYLE).ToInt64();
+        long next=hidden ? style|WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT;
+        if(next!=style) SetWindowLongPtr(hwnd,GWL_EXSTYLE,new IntPtr(next));
+    }
+
     public static void AllowKeyboardInput(IntPtr hwnd, bool allow)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -243,12 +255,61 @@ static partial class Native
     public static IntPtr CreateBackdropWindow()
     {
         IntPtr hwnd = CreateOverlayWindow();
+        if (hwnd == IntPtr.Zero) throw new InvalidOperationException("Could not create native backdrop window.");
         int on = 1;
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref on, sizeof(int));
+        int hr = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref on, sizeof(int));
+        // Attribute 17 is documented starting with Windows 11 build 22000.
+        // Preserve the existing Windows 10 path for drivers that don't accept it.
+        if (hr < 0 && (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || hr != unchecked((int)0x80070057)))
+        {
+            Destroy(hwnd);
+            throw new COMException("DWM refused the native host backdrop attribute.", hr);
+        }
         return hwnd;
     }
 
     public static void Destroy(IntPtr hwnd) => DestroyWindow(hwnd);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+
+    static bool IsBehind(IntPtr window, IntPtr front)
+    {
+        // Bound the walk: an unrelated top-level window can disappear as the
+        // desktop is being reordered, so a failed observation must stay finite.
+        for (int i = 0; i < 512 && (window = GetWindow(window, GW_HWNDPREV)) != IntPtr.Zero; i++)
+            if (window == front) return true;
+        return false;
+    }
+
+    // A window can be behind the island and still be occluded by an unrelated
+    // topmost window. Hidden IME/helper windows are harmless in this chain.
+    internal static bool BackdropPaired(IntPtr back, IntPtr front)
+    {
+        if (front == IntPtr.Zero || !IsWindowVisible(back)) return false;
+        var current = back;
+        for (int i=0; i<128; i++)
+        {
+            current = GetWindow(current, GW_HWNDPREV);
+            if (current == front) return true;
+            if (current == IntPtr.Zero || IsWindowVisible(current)) return false;
+        }
+        return false;
+    }
+
+    internal static bool ForegroundAbove(IntPtr front)
+    {
+        var active=GetForegroundWindow();
+        return active!=IntPtr.Zero && active!=front &&
+            (GetWindowLongPtr(active,GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST)!=0 &&
+            WindowProcessId(active)!=WindowProcessId(front) && IsBehind(front,active);
+    }
+
+    internal static bool IsShellActivation(int message, IntPtr code) =>
+        message == ShellMessage && code.ToInt64() is 4 or 0x8004;
 
     public static void PlaceBehind(IntPtr hwnd, IntPtr front)
     {

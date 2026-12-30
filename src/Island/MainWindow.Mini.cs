@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 
 namespace DynamicIsland;
 
@@ -12,7 +14,85 @@ public partial class MainWindow
 
     void MiniSettings_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.MiniSettings);
 
+    void WireMiniSettings(FrameworkElement page)
+    {
+        var rows = (RowList)page.FindName("MiniSettingsRows");
+        rows.TrackRowSideEdges();
+    }
+
     void MiniSettingsBack_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.Settings);
+
+    void IconPacks_Click(object sender, RoutedEventArgs e) => ShowPanel(Panel.IconPacks);
+
+    void IconPacksBack_Click(object sender, RoutedEventArgs e)
+    {
+        _packOrdering?.Cancel();
+        ShowPanel(Panel.Look);
+    }
+
+    readonly DependencyObject _iconPackRoot;
+    PackOrdering? _packOrdering;
+
+    void WireIconPackPage(FrameworkElement page)
+    {
+        var scroll = (ScrollViewer)page.FindName("IconPackScroll");
+        EnableSmoothListScroll(scroll);
+        var list = (RowList)page.FindName("IconPackChoices");
+        list.FollowRowMotion = true;
+        list.MatchHighlightToRowWidth = true;
+        list.HoverInset = 3;
+        list.HoverStrength = .65;
+        foreach (RadioButton card in list.Children)
+        {
+            // The compact pack credit keeps the version marker v independent of localized
+            // help text. No artist names, handles or version numbers are translated.
+            var credit = AutomationProperties.GetHelpText(card);
+            var separator = credit.IndexOf('·');
+            var lastSpace = credit.LastIndexOf(' ');
+            ((Canvas)card.Content).Tag = separator >= 0 && lastSpace > separator
+                ? $"{credit[..separator].TrimEnd()}  ·  v{credit[(lastSpace + 1)..].TrimStart('v', 'V')}"
+                : credit;
+        }
+        var selected = list.Children.OfType<RadioButton>().FirstOrDefault(row => Equals(row.Tag, Settings.MiniIconPack));
+        if (selected is not null) selected.IsChecked = true;
+        _packOrdering = new PackOrdering(list, scroll);
+    }
+
+    void IconPack_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: IslandIconPack pack }) return;
+        if (Settings.MiniIconPack != pack)
+            Settings.MiniIconPack = pack;
+        IconPackTheme.SetPack(_iconPackRoot, pack);
+    }
+
+    void SyncPackName()
+    {
+        if (!LoadedPage(View.Look)) return;
+        ((TextBlock)LookView.FindName("PackNameText")).Text = Settings.MiniIconPack switch
+        {
+            IslandIconPack.Animated => "Animated Island",
+            IslandIconPack.Puffy => "PuffyPack",
+            _ => "Dynamic Island"
+        };
+    }
+
+    void PackChoice_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not RadioButton from || e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) return;
+        var page = _views[View.IconPacks];
+        var rows = ((StackPanel)page.FindName("IconPackChoices")).Children.OfType<RadioButton>()
+            .Where(row => row.IsEnabled && row.Visibility == Visibility.Visible).ToArray();
+        int index = Array.IndexOf(rows, from);
+        if (index < 0) return;
+        int dest = e.Key switch { Key.Home => 0, Key.End => rows.Length - 1,
+            Key.Up => (index + rows.Length - 1) % rows.Length, _ => (index + 1) % rows.Length };
+        var target = rows[dest];
+        target.Focus();
+        target.IsChecked = true;
+        target.BringIntoView();
+        e.Handled = true;
+    }
 
     void MiniClockPart_Click(object sender, RoutedEventArgs e)
     {
@@ -58,30 +138,48 @@ public partial class MainWindow
         BubbleWeatherDegrees.Text = weather is { } bubbleValue ? DescribeDegrees(bubbleValue.Degrees) : "";
     }
 
-    internal static string MiniClockText(DateTime now, MiniComponent parts)
+    internal static string MiniClockText(DateTime now, MiniComponent parts) => FormatMiniClock(now,parts,Settings.Clock24Hour);
+
+    static string FormatMiniClock(DateTime now, MiniComponent parts,bool use24)
     {
         var values = new List<string>(3);
         bool hours = parts.HasFlag(MiniComponent.Hours);
-        if (hours) values.Add(now.ToString(Settings.Clock24Hour ? "HH" : "%h", CultureInfo.InvariantCulture));
+        if (hours) values.Add(now.ToString(use24 ? "HH" : "%h", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Minutes)) values.Add(now.ToString("mm", CultureInfo.InvariantCulture));
         if (parts.HasFlag(MiniComponent.Seconds)) values.Add(now.ToString("ss", CultureInfo.InvariantCulture));
         string clock = string.Join(":", values);
-        return hours && !Settings.Clock24Hour ? clock + now.ToString(" tt", CultureInfo.InvariantCulture) : clock;
+        if (!hours || use24) return clock;
+        string period = now.ToString("tt", IslandLocale.Culture());
+        if (string.IsNullOrWhiteSpace(period)) period = now.ToString("tt", CultureInfo.InvariantCulture);
+        return clock + " " + period;
+    }
+
+    double MiniWidth(DateTime now,double contentWidth)
+    {
+        double baseWidth=PillShapes[View.Idle].Width;
+        _miniClockReference.FontFamily=IdleClock.FontFamily;
+        _miniClockReference.Text=now.ToString("HH:mm",CultureInfo.InvariantCulture);
+        _miniClockReference.Measure(new Size(double.PositiveInfinity,PillShapes[View.Idle].Height));
+        double padding=Math.Max(0,baseWidth-Math.Ceiling(_miniClockReference.DesiredSize.Width));
+        return Math.Max(baseWidth,Math.Ceiling(contentWidth+padding));
     }
 
     void UpdateMiniIsland(DateTime now, WeatherService.Report? weather)
     {
-        MiniComponent parts = Settings.MiniComponents;
+        MiniComponent configured = Settings.MiniComponents, parts = configured;
+        if (ClockPill) parts = MiniComponent.Hours | MiniComponent.Minutes | (parts & MiniComponent.Seconds);
         MiniComponent clockParts = parts;
         if (FullscreenClock)
         {
             clockParts &= MiniComponent.Hours | MiniComponent.Minutes | MiniComponent.Seconds;
             if (clockParts == 0) clockParts = MiniComponent.Hours | MiniComponent.Minutes;
         }
-        string clock = !FullscreenClock && MovedAway(Role.Clock) ? "" : MiniClockText(now, clockParts);
+        string clock = !ClockPill && !FullscreenClock && MovedAway(Role.Clock) ? "" : MiniClockText(now, clockParts);
         IdleClock.Text = clock;
         IdleClock.Visibility = clock.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        IdleWeekday.Text = Russian.TextInfo.ToTitleCase(now.ToString("ddd", Russian));
+        var culture = IslandLocale.Culture();
+        var weekday = culture.TextInfo.ToTitleCase(now.ToString("ddd", culture));
+        if (IdleWeekday.Text != weekday) SetShellLabel(IdleWeekday, weekday, ShellLanguage);
         IdleWeekday.Visibility = !FullscreenClock && parts.HasFlag(MiniComponent.Weekday) ? Visibility.Visible : Visibility.Collapsed;
         bool wantWeather = !MovedAway(Role.Weather) && parts.HasFlag(MiniComponent.Weather);
         bool showWeather = !FullscreenClock && wantWeather && !Settings.MiniWeatherSeparate && weather is not null;
@@ -104,13 +202,7 @@ public partial class MainWindow
         IdleComponents.UpdateLayout();
         IdleComponents.Measure(new Size(double.PositiveInfinity, 34));
         double contentWidth = Math.Ceiling(IdleComponents.DesiredSize.Width);
-        double baseWidth = PillShapes[View.Idle].Width;
-        _miniClockReference.FontFamily = IdleClock.FontFamily;
-        _miniClockReference.Text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
-        _miniClockReference.Measure(new Size(double.PositiveInfinity, 34));
-        // Preserve the same side space as the original 118 px clock, with this font.
-        double sidePadding = Math.Max(0, baseWidth - Math.Ceiling(_miniClockReference.DesiredSize.Width));
-        double width = Math.Max(baseWidth, Math.Ceiling(contentWidth + sidePadding));
+        double width=MiniWidth(now,contentWidth);
         if (IdleView.Width != width)
         {
             IdleView.Width = width;
@@ -118,15 +210,16 @@ public partial class MainWindow
         }
 
         if (!LoadedPage(View.MiniSettings)) return;
-        MiniHours.IsChecked = parts.HasFlag(MiniComponent.Hours);
-        MiniMinutes.IsChecked = parts.HasFlag(MiniComponent.Minutes);
-        MiniSeconds.IsChecked = parts.HasFlag(MiniComponent.Seconds);
+        MiniHours.IsChecked = configured.HasFlag(MiniComponent.Hours);
+        MiniMinutes.IsChecked = configured.HasFlag(MiniComponent.Minutes);
+        MiniSeconds.IsChecked = configured.HasFlag(MiniComponent.Seconds);
         MiniHourValue.Text = MiniClockText(now, MiniComponent.Hours);
         MiniClockFormatSegments.Set(Settings.Clock24Hour ? 1 : 0, MiniSettingsView.IsVisible);
-        AutomationProperties.SetName(MiniClockFormatRow, Settings.Clock24Hour ? "Формат: 24 часа" : "Формат: 12 часов");
+        AutomationProperties.SetName(MiniClockFormatRow, IslandLocale.T("welcome.format", "Формат") + ": " +
+            IslandLocale.T(Settings.Clock24Hour ? "welcome.hour24" : "welcome.hour12", Settings.Clock24Hour ? "24 ч" : "12 ч"));
         MiniMinuteValue.Text = now.ToString("mm");
         MiniSecondValue.Text = now.ToString("ss");
         MiniWeatherSegments.Set(Settings.MiniWeatherSeparate ? 1 : 0, MiniSettingsView.IsVisible);
-        MiniWeekdaySwitch.Set(parts.HasFlag(MiniComponent.Weekday), MiniSettingsView.IsVisible);
+        MiniWeekdaySwitch.Set(configured.HasFlag(MiniComponent.Weekday), MiniSettingsView.IsVisible);
     }
 }

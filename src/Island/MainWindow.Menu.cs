@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using static DynamicIsland.Motion;
@@ -127,12 +128,19 @@ public partial class MainWindow
         KaraokeProgressSwitch.Set(Settings.KaraokeProgress,true);
     }
 
+    void Smart_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPanel(Panel.Smart);
+        SyncSmart(false);
+    }
+
     void Actions_Click(object sender,RoutedEventArgs e) => ShowPanel(Panel.Actions);
 
     void Alerts_Click(object sender,RoutedEventArgs e)
     {
         Settings.Alerts = !Settings.Alerts;
         AlertsSwitch.Set(Settings.Alerts,true);
+        RefreshSmartShelf();
         if (!Settings.Alerts)
         {
             _notifications.RemoveAll(n => n.View is View.Notice or View.Message);
@@ -196,7 +204,7 @@ public partial class MainWindow
         if (LoadedPage(View.Menu))
         {
             ((Button)MenuView.FindName("OperationsRow")).SetVisible(Settings.Activities);
-            ActivityCount.Text = _activities.Length > 0 ? _activities.Length.ToString() : Settings.GameMode ? "Пауза" : "";
+            ActivityCount.Text = _activities.Length > 0 ? _activities.Length.ToString() : Settings.GameMode ? IslandLocale.T("system.pause","Пауза") : "";
             ShelfMenuRow.Visibility = Settings.ShelfEnabled ? Visibility.Visible : Visibility.Collapsed;
             MenuRows.Measure(new Size(MenuView.Width, double.PositiveInfinity));
             MenuView.Height = Math.Ceiling(MenuRows.DesiredSize.Height);
@@ -245,7 +253,7 @@ public partial class MainWindow
         LoadingAction.SetVisible(false);
         LoadingText.Text = "100%";
         UpdateFinishText.Margin = new Thickness(0,0,50,0);
-        UpdateFinishText.Text = "Обновление завершено!";
+        UpdateFinishText.Text = IslandLocale.T("system.updDone","Обновление завершено!");
         UpdateFinishText.SetVisible(true);
         ShowPanel(Panel.None);
         UpdateTargets();
@@ -257,7 +265,7 @@ public partial class MainWindow
         await Task.Delay(180);
         LoadingText.SetVisible(false);
         UpdateFinishText.Margin = default;
-        UpdateFinishText.Text = "Перезапускаю остров...";
+        UpdateFinishText.Text = IslandLocale.T("system.restarting","Перезапускаю остров...");
         SlideUpdate(UpdateFinishText, true);
         await Task.Delay(1330);
         SlideUpdate(UpdateFinishText, false);
@@ -293,6 +301,16 @@ public partial class MainWindow
         else await CheckUpdatesAsync(force: true);
     }
 
+    void SetUpdateRowInk(DynamicIsland.Icon glyph, DynamicIsland.Icon chevron, bool hasUpdate)
+    {
+        if (hasUpdate) glyph.Fill = chevron.Fill = _orange;
+        else
+        {
+            glyph.ClearValue(DynamicIsland.Icon.FillProperty);
+            chevron.ClearValue(DynamicIsland.Icon.FillProperty);
+        }
+    }
+
     void RefreshUpdatePage()
     {
         Updater.Stage stage = _updater.State;
@@ -301,13 +319,18 @@ public partial class MainWindow
             || stage == Updater.Stage.Checking && _updater.LatestVersion > Updater.CurrentVersion;
         Version version = found ? _updater.LatestVersion! : Updater.CurrentVersion;
 
-        if (LoadedPage(View.Menu)) SettingsUpdateText.SetVisible(found);
-        if (LoadedPage(View.Menu)) SettingsUpdateLabel.Foreground = found ? _orange : Brushes.White;
-        if (LoadedPage(View.Menu)) SettingsUpdateIcon.Fill = SettingsUpdateChevron.Fill = found ? _orange : _dim;
+        if (LoadedPage(View.Menu))
+        {
+            bool gift=Settings.SeasonAvailable && SeasonAssetPresent;
+            UpdateMenuBadgeLocale(found);
+            SettingsUpdateText.SetVisible(found || gift);
+            SettingsUpdateLabel.Foreground = found || gift ? _orange : Brushes.White;
+            SetUpdateRowInk(SettingsUpdateIcon, SettingsUpdateChevron, found || gift);
+        }
         if (LoadedPage(View.Settings))
         {
             UpdateRowLabel.Foreground = found ? _orange : Brushes.White;
-            UpdateRowIcon.Fill = UpdateRowChevron.Fill = found ? _orange : _dim;
+            SetUpdateRowInk(UpdateRowIcon, UpdateRowChevron, found);
             UpdateText.Foreground = found ? _orange : _dim;
             UpdateText.Text = loading ? _updater.Percent + "%" : "v" + version;
         }
@@ -321,10 +344,10 @@ public partial class MainWindow
         UpdateVersion.Text = version.ToString();
         UpdateFrom.Text = stage switch
         {
-            Updater.Stage.Checking => "проверяю…",
-            Updater.Stage.Unconfigured or Updater.Stage.Latest => "У вас последняя версия",
-            Updater.Stage.Failed => "не получилось",
-            _ => found ? "вместо " + Updater.CurrentVersion : "",
+            Updater.Stage.Checking => IslandLocale.T("system.checking","проверяю…"),
+            Updater.Stage.Unconfigured or Updater.Stage.Latest => IslandLocale.T("system.latest","У вас последняя версия"),
+            Updater.Stage.Failed => IslandLocale.T("system.failed","не получилось"),
+            _ => found ? IslandLocale.F("system.instead","вместо {0}",Updater.CurrentVersion) : "",
         };
         string notes = _updater.NotesFor(version);
         UpdateNotes.SetVisible(notes.Length > 0);
@@ -337,10 +360,10 @@ public partial class MainWindow
         UpdateLoad.SetVisible(loading);
         UpdateButton.Content = stage switch
         {
-            Updater.Stage.Available => "Обновить и перезапустить",
-            Updater.Stage.Checking => "Проверяю…",
-            Updater.Stage.Failed => "Попробовать ещё раз",
-            _ => "Проверить ещё раз",
+            Updater.Stage.Available => IslandLocale.T("system.updateRestart","Обновить и перезапустить"),
+            Updater.Stage.Checking => IslandLocale.T("system.checking","Проверяю…"),
+            Updater.Stage.Failed => IslandLocale.T("welcome.retry","Попробовать ещё раз"),
+            _ => IslandLocale.T("system.checkAgain","Проверить ещё раз"),
         };
         if (found) UpdateButton.Background = _orange;
         else UpdateButton.ClearValue(BackgroundProperty);
@@ -354,7 +377,7 @@ public partial class MainWindow
     void ShowUpdateProgress()
     {
         int percent = _updater.Percent;
-        if (LoadedPage(View.Update)) UpdateBytes.Text = $"{_updater.DownloadedBytes >> MegabyteShift} из {_updater.TotalBytes >> MegabyteShift} МБ";
+        if (LoadedPage(View.Update)) UpdateBytes.Text = IslandLocale.F("system.sizeProgress","{0} из {1} МБ",_updater.DownloadedBytes >> MegabyteShift,_updater.TotalBytes >> MegabyteShift);
         LoadingText.Text = percent + "%";
         void Fill(Ring ring)
         {
@@ -385,11 +408,11 @@ public partial class MainWindow
 
     void FitUpdatePage()
     {
-        double workHeight = SystemParameters.WorkArea.Height;
+        double workHeight = _dockSide>=2?SystemParameters.WorkArea.Width:SystemParameters.WorkArea.Height;
         if (PresentationSource.FromVisual(this) is not null)
         {
             Rect workArea = Native.WorkAreaAt(PointToScreen(new Point(ActualWidth / 2, 0)));
-            if (!workArea.IsEmpty) workHeight = workArea.Height / VisualTreeHelper.GetDpi(this).DpiScaleY;
+            if (!workArea.IsEmpty) workHeight = (_dockSide>=2?workArea.Width:workArea.Height) / VisualTreeHelper.GetDpi(this).DpiScaleY;
         }
         double halfScreen = workHeight / (2 * Settings.Scale / 100.0);
         UpdateNotesBox.MaxHeight = Math.Clamp(halfScreen - UpdateNotesCaptionHeight, 0, UpdateNotesMaxHeight);
@@ -449,11 +472,24 @@ public partial class MainWindow
         RefreshLookPage();
     }
 
-    void KaraokeStyle_Click(object sender,RoutedEventArgs e)
+    void KaraokeStyleRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(KaraokeStyleTiles);
+
+    void KaraokeStyleTile_Click(object sender, RoutedEventArgs e)
     {
-        int choice=KaraokeStyle.PickUnderPointer();
-        Settings.KaraokeMd3=choice<0 ? !Settings.KaraokeMd3 : choice==1;
-        KaraokeStyle.Set(Settings.KaraokeMd3?1:0,true);
+        if (sender is not RadioButton { Content: KaraokeRailPreview preview }) return;
+        Settings.KaraokeRailStyle = preview.Kind;
+        RefreshKaraokeStyleTiles(animate: true);
+        _karaokePage?.RefreshRailStyle();
+    }
+
+    void RefreshKaraokeStyleTiles(bool animate = false)
+    {
+        foreach (RadioButton tile in KaraokeStyleStrip.Children)
+        {
+            bool selected = tile.Content is KaraokeRailPreview preview && preview.Kind == Settings.KaraokeRailStyle;
+            tile.IsChecked = selected;
+            if (selected) SetRailStyleCaption(KaraokeStyleText, SettingTileLabel(tile), animate);
+        }
     }
 
     void MiniProgress_Click(object sender, RoutedEventArgs e)
@@ -482,23 +518,63 @@ public partial class MainWindow
         UpdateTargets();
     }
 
-    void SeekStyleRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(SeekStyleTiles);
+    void SeekStyleRow_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshSeekStyleTiles();
+        ToggleLookTiles(SeekStyleTiles);
+    }
+
+    void RefreshSeekStyleTiles(bool animate = false)
+    {
+        SeekPreviewKind kind = Settings.SeekIos ? SeekPreviewKind.Ios : Settings.SeekWave ? SeekPreviewKind.Wave :
+            Settings.LineBar ? SeekPreviewKind.Lines : SeekPreviewKind.TrackShape;
+        foreach (RadioButton tile in SeekStyleStrip.Children)
+        {
+            bool selected = tile.Content is SeekPreview preview && preview.Kind == kind;
+            tile.IsChecked = selected;
+            if (selected) SetRailStyleCaption(SeekStyleText, SettingTileLabel(tile), animate);
+        }
+    }
+
+    static void SetRailStyleCaption(TextBlock caption, string value, bool animate)
+    {
+        bool same = caption.Text == value;
+        bool motion = !same && animate && caption.IsVisible && caption.Text.Length > 0 &&
+            SystemParameters.ClientAreaAnimation && !Settings.GameMode && !Settings.Economy;
+        SetSettingsValue(caption, value);
+        if (same) return;
+        caption.BeginAnimation(OpacityProperty, motion ? new DoubleAnimation(0.65, 1, Ms(170))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop,
+        } : null);
+    }
 
     void SeekStyleTile_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton { Content: SeekPreview preview }) return;
         Settings.LineBar = preview.Kind == SeekPreviewKind.Lines;
         Settings.SeekWave = preview.Kind == SeekPreviewKind.Wave;
+        Settings.SeekIos = preview.Kind == SeekPreviewKind.Ios;
+        RefreshSeekStyleTiles(animate: true);
         RefreshLookPage();
         SyncSeekStyle(true);
     }
 
-    void SeekHoverRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(SeekHoverTiles);
+    void SeekHoverRow_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleLookTiles(SeekHoverTiles);
+    }
 
     void SeekHoverTile_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton { Content: SeekPreview preview } tile || !SupportsSeekHover(preview.Kind)) return;
-        if (UseTrackShape)
+        if (Settings.SeekIos)
+        {
+            Settings.SeekIosMagnifier = tile.IsChecked == true;
+            if (!Settings.SeekIosMagnifier) SeekIosBar.ClearMagnifier();
+        }
+        else if (UseTrackShape)
         {
             TrackShapeHover effect = preview.Kind switch
             {
@@ -528,13 +604,17 @@ public partial class MainWindow
         RefreshLookPage();
     }
 
-    static bool SupportsSeekHover(SeekPreviewKind kind) => UseTrackShape ? kind is SeekPreviewKind.Glow or SeekPreviewKind.Relief
+    static bool SupportsSeekHover(SeekPreviewKind kind) => Settings.SeekIos
+        ? kind == SeekPreviewKind.Magnifier
+        : UseTrackShape ? kind is SeekPreviewKind.Glow or SeekPreviewKind.Relief
         : Settings.SeekWave ? kind is SeekPreviewKind.WaveSwell or SeekPreviewKind.WavePulse or SeekPreviewKind.WaveRipples
         : kind is SeekPreviewKind.Magnifier or SeekPreviewKind.Lift or SeekPreviewKind.Ripple;
 
     void RefreshSeekHoverTiles()
     {
-        SeekPreviewKind? lineEffect = Settings.SeekHover switch
+        SeekPreviewKind? lineEffect = (Settings.SeekIos
+            ? Settings.SeekIosMagnifier ? SeekHover.Magnifier : SeekHover.None
+            : Settings.SeekHover) switch
         {
             SeekHover.Lift => SeekPreviewKind.Lift,
             SeekHover.Wave => SeekPreviewKind.Ripple,
@@ -559,18 +639,16 @@ public partial class MainWindow
             tile.IsChecked = selected;
             if (preview.Kind is SeekPreviewKind.WavePulse or SeekPreviewKind.WaveRipples)
             {
-                System.Windows.Automation.AutomationProperties.SetItemStatus(tile, selected ? "Включено" : "Выключено");
+                System.Windows.Automation.AutomationProperties.SetItemStatus(tile, selected ? IslandLocale.T("shell.on", "Вкл") : IslandLocale.T("shell.off", "Выкл"));
             }
-            if (selected) labels.Add((string)tile.Tag);
+            if (selected) labels.Add(SettingTileLabel(tile));
         }
-        SeekHoverText.Text = labels.Count == 0 ? "Выключено" : string.Join(" + ", labels);
+        SetSettingsValue(SeekHoverText, labels.Count == 0 ? IslandLocale.T("shell.off", "Выкл") : string.Join(" + ", labels));
     }
 
     void AccentRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(AccentTiles);
 
-    void SeekAccentRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(SeekAccentTiles);
 
-    void CompactTrackAccentRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(CompactTrackAccentTiles);
 
     void EqualizerRow_Click(object sender, RoutedEventArgs e) => ToggleLookTiles(EqualizerTiles);
 
@@ -611,20 +689,22 @@ public partial class MainWindow
         SyncLyricFxPreviews();
         SlideLookTiles(HoverTiles, HoverChevron);
         SlideLookTiles(SeekStyleTiles, SeekStyleChevron);
+        SlideLookTiles(KaraokeStyleTiles, KaraokeStyleChevron);
         SlideLookTiles(SeekHoverTiles, SeekHoverChevron);
         SlideLookTiles(AccentTiles, AccentChevron);
-        SlideLookTiles(SeekAccentTiles, SeekAccentChevron);
-        SlideLookTiles(CompactTrackAccentTiles, CompactTrackAccentChevron);
     }
 
-    void SlideLookTiles(Border tiles, Icon chevron)
+    void SlideLookTiles(Border tiles, Icon chevron) =>
+        SlideRowTiles(tiles, chevron, () => tiles == _openLookTiles);
+
+    static void SlideRowTiles(Border tiles, Icon chevron, Func<bool> isOpen)
     {
         // Высота раскрытия задаётся в XAML через Tag (у строк с цветами она меньше плиток).
         double height = tiles.Tag is string tag ? double.Parse(tag, System.Globalization.CultureInfo.InvariantCulture) : LookTilesHeight;
-        SlideSettingsTiles(tiles, chevron, height, () => tiles == _openLookTiles);
+        SlideSettingsTiles(tiles, chevron, height, isOpen);
     }
 
-    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen)
+    static void SlideSettingsTiles(Border tiles, Icon chevron, double height, Func<bool> isOpen, double openAngle = 90, bool animate = true)
     {
         bool open = isOpen();
         if (!open && tiles.Visibility != Visibility.Visible) return;
@@ -632,14 +712,14 @@ public partial class MainWindow
         if (chevron.RenderTransform.IsFrozen)
             chevron.RenderTransform = chevron.RenderTransform.Clone();
 
-        if (!SystemParameters.ClientAreaAnimation)
+        if (!animate || !SystemParameters.ClientAreaAnimation)
         {
             tiles.BeginAnimation(HeightProperty, null);
             tiles.Child.BeginAnimation(OpacityProperty, null);
             chevron.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, null);
             tiles.Height = open ? height : 0;
             tiles.Child.Opacity = open ? 1 : 0;
-            ((RotateTransform)chevron.RenderTransform).Angle = open ? 90 : 0;
+            ((RotateTransform)chevron.RenderTransform).Angle = open ? openAngle : 0;
             tiles.SetVisible(open);
             return;
         }
@@ -655,34 +735,47 @@ public partial class MainWindow
             };
         tiles.BeginAnimation(HeightProperty, slide);
         tiles.Child.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, Ms(open ? 260 : 160)));
-        chevron.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(open ? 90 : 0, Ms(240)) { EasingFunction = ease });
+        chevron.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(open ? openAngle : 0, Ms(240)) { EasingFunction = ease });
     }
 
-    double LookOverflow => Math.Max(LookRows.ActualHeight + LookRows.Margin.Top + LookRows.Margin.Bottom - LookView.Height, 0);
+    static double SettingsOverflow(RowList rows, double height) =>
+        Math.Max(rows.ActualHeight + rows.Margin.Top + rows.Margin.Bottom - height, 0);
 
-    void LookRows_SizeChanged(object sender, SizeChangedEventArgs e)
+    double LookOverflow => SettingsOverflow(LookRows, LookView.Height);
+
+    void LookRows_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        SettingsRowsChanged(LookRows, LookView.Height, _openLookTiles, _lookScroll, ref _appliedLookScroll);
+
+    void SettingsRowsChanged(RowList rows, double height, Border? open, Spring scroll, ref double applied)
     {
-        _appliedLookScroll = double.NaN;
-        double reveal = _openLookTiles == null ? 0
-            : _openLookTiles.TranslatePoint(new Point(0, _openLookTiles.ActualHeight), LookRows).Y + LookRows.Margin.Top + LookRows.Margin.Bottom - LookView.Height;
-        _lookScroll.Target = Math.Clamp(Math.Max(_lookScroll.Target, reveal), 0, LookOverflow);
+        applied = double.NaN;
+        double reveal = open == null ? 0
+            : open.TranslatePoint(new Point(0, open.ActualHeight), rows).Y + rows.Margin.Top + rows.Margin.Bottom - height;
+        scroll.Target = Math.Clamp(Math.Max(scroll.Target, reveal), 0, SettingsOverflow(rows, height));
         _lookLayoutDirty = true;
         _shapeLoop.Start();
     }
 
-    void ScrollLook(int notches)
+    void ScrollLook(int notches) => ScrollSettingsRows(_lookScroll, LookOverflow, notches);
+
+    void ScrollSettingsRows(Spring scroll, double overflow, int notches)
     {
-        _lookScroll.Target = Math.Clamp(_lookScroll.Target + notches * LookWheelStep, 0, LookOverflow);
+        scroll.Target = Math.Clamp(scroll.Target + notches * LookWheelStep, 0, overflow);
         StartShapeLoop();
     }
 
-    void ShrinkLookEdges(double scrolled)
+    static void ShrinkLookEdges(RowList rows, double top, double height, double scrolled, double overflow)
     {
-        double height = LookView.Height, overflow = LookOverflow, top = LookRows.Margin.Top;
-        foreach (FrameworkElement row in LookRows.Children)
+        foreach (FrameworkElement row in rows.Children)
         {
             if (row.Visibility == Visibility.Collapsed) continue;
-            double middle = VisualTreeHelper.GetOffset(row).Y + top + row.ActualHeight / 2 - scrolled;
+            double y = VisualTreeHelper.GetOffset(row).Y + top;
+            if (row is Border { Child: RowList nested })
+            {
+                ShrinkLookEdges(nested, y + VisualTreeHelper.GetOffset(nested).Y, height, scrolled, overflow);
+                continue;
+            }
+            double middle = y + row.ActualHeight / 2 - scrolled;
 
             if (row.RenderTransform is not ScaleTransform size)
             {
@@ -708,106 +801,139 @@ public partial class MainWindow
 
     void ApplyLookScroll()
     {
-        if (!LoadedPage(View.Look)) return;
-        double scrolled = _lookScroll.Value;
-        if (!LookView.IsVisible || _appliedLookScroll == scrolled) return;
-        _appliedLookScroll = scrolled;
-        LookEdgeTop.Color = EdgeFade(scrolled);
-        LookEdgeBottom.Color = EdgeFade(LookOverflow - scrolled);
-        ShrinkLookEdges(scrolled);
-        if (LookMove.Y == -scrolled) return;
+        if (LoadedPage(View.Look) && LookView.IsVisible && _appliedLookScroll != _lookScroll.Value)
+        {
+            _appliedLookScroll = _lookScroll.Value;
+            ApplySettingsRows(View.Look, LookRows, LookView.Height, _appliedLookScroll,
+                LookMove, LookEdgeTop, LookEdgeBottom);
+        }
+        ApplyHolidayScroll();
+    }
 
-        LookMove.Y = -scrolled;
-        if (_view == View.Look && LookRows.IsMouseOver) LookRows.FollowPointer();
+    void ApplySettingsRows(View page, RowList rows, double height, double scrolled,
+        TranslateTransform move, GradientStop top, GradientStop bottom)
+    {
+        double overflow = SettingsOverflow(rows, height);
+        top.Color = EdgeFade(scrolled);
+        bottom.Color = EdgeFade(overflow - scrolled);
+        ShrinkLookEdges(rows, rows.Margin.Top, height, scrolled, overflow);
+        if (move.Y == -scrolled) return;
+        move.Y = -scrolled;
+        if (_view == page && rows.IsMouseOver) rows.FollowPointer();
+    }
+
+    int _colorTarget;
+
+    Segments ColorTarget => (Segments)LookView.FindName("ColorTarget");
+    static int ColorTargetIndex(object sender) => ((Button)sender).Tag switch { "1" => 1, "2" => 2, "3" => 3, _ => 0 };
+
+    void ColorTarget_MouseEnter(object sender, MouseEventArgs e) => ColorTarget.SetHover(ColorTargetIndex(sender));
+    void ColorTarget_MouseLeave(object sender, MouseEventArgs e) => ColorTarget.SetHover(-1);
+
+    void ColorTarget_Click(object sender, RoutedEventArgs e)
+    {
+        _colorTarget = ColorTargetIndex(sender);
+        RefreshColors(true);
     }
 
     void Accent_Click(object sender, RoutedEventArgs e)
     {
         Settings.Accent = SwatchColor((RadioButton)sender);
-        RefreshLookPage();
         SyncAccent();
-        SyncRim();
+        RefreshColors(true);
     }
 
     void SeekAccent_Click(object sender, RoutedEventArgs e)
     {
         Settings.SeekAccent = SwatchColor((RadioButton)sender);
-        RefreshLookPage();
         SyncSeekAccent();
+        RefreshColors(true);
     }
 
     void CompactTrackAccent_Click(object sender, RoutedEventArgs e)
     {
         Settings.CompactTrackAccent = SwatchColor((RadioButton)sender);
-        RefreshColorSwatches(CompactTrackAccentStrip, CompactTrackAccentText, Settings.CompactTrackAccent);
         SyncCompactTrackAccent();
+        RefreshColors(true);
+    }
+
+    void MiniProgressAccent_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.MiniProgressAccent = SwatchColor((RadioButton)sender);
+        SyncMiniProgressTint();
+        RefreshColors(true);
     }
 
     static Color? SwatchColor(RadioButton dot) => dot.Background is SolidColorBrush brush ? brush.Color : null;
 
-    static void RefreshColorSwatches(UniformGrid palette, TextBlock label, Color? selected)
+    void RefreshColors(bool animate)
     {
-        foreach (RadioButton dot in palette.Children)
+        ColorTarget.Set(_colorTarget, animate && !Settings.GameMode);
+        string Update(UniformGrid strip, int index, Color? color)
         {
-            if (SwatchColor(dot) != selected) continue;
-            dot.IsChecked = true;
-            label.Text = (string)dot.Tag;
-            break;
+            strip.Visibility = index == _colorTarget ? Visibility.Visible : Visibility.Collapsed;
+            string label = IslandLocale.T("settings.accentCustom", "Свой цвет");
+            foreach (RadioButton dot in strip.Children)
+            {
+                bool match = SwatchColor(dot) == color;
+                dot.IsChecked = match;
+                if (match) label = SettingTileLabel(dot);
+            }
+            return label;
         }
+        string rim = Update(AccentStrip, 0, Settings.Accent);
+        string bar = Update(SeekAccentStrip, 1, Settings.SeekAccent);
+        string text = Update(CompactTrackAccentStrip, 2, Settings.CompactTrackAccent);
+        string progress = Update((UniformGrid)LookView.FindName("MiniProgressAccentStrip"), 3, Settings.MiniProgressAccent);
+        string outlineLabel = IslandLocale.T("xaml.outline", "Обводка");
+        string barLabel = IslandLocale.T("xaml.bar", "Полоса");
+        string trackLabel = IslandLocale.T("settings.accentTrackArtist", "Трек и артист");
+        string progressLabel = IslandLocale.T("xaml.miniIslandProgress", "Прогресс в мини-острове");
+        SetSettingsValue(AccentText, rim == bar && bar == text && text == progress ? rim :
+            _colorTarget switch { 1 => $"{barLabel} · {bar}", 2 => $"{trackLabel} · {text}", 3 => $"{progressLabel} · {progress}", _ => $"{outlineLabel} · {rim}" });
+        AccentText.ToolTip = $"{outlineLabel} — {rim}\n{barLabel} — {bar}\n{trackLabel} — {text}\n{progressLabel} — {progress}";
     }
 
     void RefreshLookPage()
     {
         if (!LoadedPage(View.Look)) return;
+        SyncPackName();
         RefreshLyricFxPage();
+        SyncCoverControls();
         SizeText.Text = Settings.Scale + "%";
         GapText.Text = Settings.Gap + " px";
         SizeSlider.Set(Settings.Scale, LookView.IsVisible);
         GapSlider.Set(Settings.Gap, LookView.IsVisible);
         var equalizerTile = (RadioButton)EqualizerStrip.Children[Settings.Prism ? 2 : Settings.Dots ? 1 : 0];
         equalizerTile.IsChecked = true;
-        EqualizerText.Text = (string)equalizerTile.Tag;
-        SeekPreviewKind seekStyle = Settings.SeekWave ? SeekPreviewKind.Wave : Settings.LineBar ? SeekPreviewKind.Lines : SeekPreviewKind.TrackShape;
-        foreach (RadioButton tile in SeekStyleStrip.Children)
-        {
-            if (tile.Content is not SeekPreview preview || preview.Kind != seekStyle) continue;
-            tile.IsChecked = true;
-            SeekStyleText.Text = (string)tile.Tag;
-            break;
-        }
+        SetSettingsValue(EqualizerText, SettingTileLabel(equalizerTile));
+        RefreshSeekStyleTiles();
         RefreshSeekHoverTiles();
-        KaraokeStyle.Set(Settings.KaraokeMd3?1:0,LookView.IsVisible);
+        RefreshKaraokeStyleTiles();
         MiniProgressSwitch.Set(Settings.MiniProgress, LookView.IsVisible);
         int selected = SelectedGlass;
         for (int i = 0; i < GlassStrip.Children.Count; i++)
             ((RadioButton)GlassStrip.Children[i]).IsChecked = i == selected;
-        GlassText.Text = selected < 0 ? "Выкл" : (string)((RadioButton)GlassStrip.Children[selected]).Tag;
+        SetSettingsValue(GlassText, selected < 0 ? IslandLocale.T("shell.off", "Выкл") : SettingTileLabel((RadioButton)GlassStrip.Children[selected]));
         ((RadioButton)BackdropStrip.Children[(int)Settings.Backdrop]).IsChecked = true;
         ((RadioButton)LyricChangeStrip.Children[(int)Settings.LyricChange]).IsChecked = true;
         ((RadioButton)HoverStrip.Children[(int)Settings.Hover]).IsChecked = true;
-        BackdropText.Text = Settings.Backdrop switch
+        SetSettingsValue(BackdropText, Settings.Backdrop switch
         {
-            Backdrop.Aurora => "Орбита",
-            Backdrop.Matrix => "Матрица",
-            Backdrop.Stars => "Звёзды",
-            Backdrop.MatrixAndStars => "Матрица и звёзды",
-            _ => "Свечение",
-        };
-        LyricChangeText.Text = Settings.LyricChange switch
+            Backdrop.Aurora => IslandLocale.T("welcome.orbit", "Орбита"),
+            Backdrop.Matrix => IslandLocale.T("welcome.matrix", "Матрица"),
+            Backdrop.Stars => IslandLocale.T("welcome.stars", "Звёзды"),
+            Backdrop.MatrixAndStars => IslandLocale.T("settings.matrixStars", "Матрица и звёзды"),
+            _ => IslandLocale.T("welcome.glow", "Свечение"),
+        });
+        SetSettingsValue(LyricChangeText, Settings.LyricChange switch
         {
-            LyricChange.Wave => "Волна по буквам",
-            LyricChange.Drum => "Барабан по словам",
-            _ => "Плавно",
-        };
-        HoverText.Text = Settings.Hover switch
-        {
-            Hover.Magnet => "Магнит",
-            Hover.Flow => "Перетекание",
-            _ => "Диск",
-        };
-        RefreshColorSwatches(AccentStrip, AccentText, Settings.Accent);
-        RefreshColorSwatches(SeekAccentStrip, SeekAccentText, Settings.SeekAccent);
-        RefreshColorSwatches(CompactTrackAccentStrip, CompactTrackAccentText, Settings.CompactTrackAccent);
+            LyricChange.Wave => IslandLocale.T("settings.lyricWave", "Волна по буквам"),
+            LyricChange.Drum => IslandLocale.T("settings.lyricDrum", "Барабан по словам"),
+            _ => IslandLocale.T("welcome.smooth", "Плавно"),
+        });
+        SetSettingsValue(HoverText, SettingTileLabel((RadioButton)HoverStrip.Children[(int)Settings.Hover]));
+        RefreshColors(LookView.IsVisible);
     }
 
     void ApplyLook()

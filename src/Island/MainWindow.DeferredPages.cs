@@ -24,12 +24,17 @@ public partial class MainWindow
         PrepareView(page);
         _views.Add(kind, page);
         Host.Children.Insert(1, page);
+        ApplyShellLanguage(page,kind);
         return page;
     }
 
     KaraokeView CreateKaraoke()
     {
         var page = new KaraokeView();
+        page.SetSynchronizedTextColor(Settings.SeekAccent ?? _media.Accent);
+        page.Later.Click+=LyricsLater_Click;
+        page.Earlier.Click+=LyricsEarlier_Click;
+        page.OffsetLabel.Click+=LyricsAdvanceReset_Click;
         page.Back += () => ShowPanel(Panel.Player);
         page.SeekFraction += fraction =>
         {
@@ -63,6 +68,25 @@ public partial class MainWindow
     {
         // With animations disabled CollapseView also resets the incoming page.
         if (IsCurrent(view)) return;
+        View? seasonalPage=_views.TryGetValue(View.Season,out var season)&&ReferenceEquals(season,view)?View.Season: _views.TryGetValue(View.SeasonCard,out var card)&&ReferenceEquals(card,view)?View.SeasonCard:null;
+        if(seasonalPage is { } key)
+        {
+            // The final fade still owns the page during this call. Detach after
+            // the current transition/enumeration so no hidden image tree remains.
+            _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,new Action(()=>{
+                if(_view!=key && _views.TryGetValue(key,out var current) &&
+                    ReferenceEquals(current,view) && view.Visibility!=Visibility.Visible)
+                {
+                    Host.Children.Remove(view);_views.Remove(key);
+                }
+            }));
+            return;
+        }
+        if(_views.TryGetValue(View.Welcome,out var welcome) && ReferenceEquals(welcome,view))
+        {
+            ReleaseWelcomeContent(view);
+            return;
+        }
         if (view == HeadsetView) HeadsetGadget.Release();
         else if (view is KaraokeView karaoke) karaoke.ReleaseRows();
         else if (view is MixerView mixer) mixer.ReleaseRows();

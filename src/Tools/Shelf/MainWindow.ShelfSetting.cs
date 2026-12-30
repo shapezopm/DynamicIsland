@@ -15,6 +15,7 @@ public partial class MainWindow
             HideShelfBubble();
             if (_view == View.Shelf) SelectPanel(Panel.None);
         }
+        RefreshSmartShelf();
         UpdateSwitches(true);
         UpdateView();
         UpdateTargets();

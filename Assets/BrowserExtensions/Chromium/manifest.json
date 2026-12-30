@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DynamicIsland Music",
-  "version": "1.4.1",
+  "version": "1.4.3",
   "description": "Control music and downloads from DynamicIsland, like tracks and pause other media tabs.",
   "incognito": "split",
   "permissions": [

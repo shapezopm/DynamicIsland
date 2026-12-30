@@ -38,10 +38,17 @@ public partial class MainWindow
     {
         _scanVersion++;
         _nextScan = 0;
+        _activityService.Completed -= QueueDownload;
+        if (Settings.ShelfNotices) _activityService.Completed += QueueDownload;
         if (!Settings.TrackOperations)
         {
             _activityService.Dispose();
             _activityService = new ActivityService();
+            if (Settings.ShelfNotices && !Settings.GameMode)
+            {
+                _activityService.Completed += QueueDownload;
+                _activityService.WatchCompletions();
+            }
             ShowActivities([]);
             return;
         }
@@ -74,10 +81,10 @@ public partial class MainWindow
     {
         _activities = tasks;
         if (LoadedPage(View.Menu)) ActivityCount.Text = _activities.Length > 0 ? _activities.Length.ToString() :
-            Settings.GameMode ? "Пауза" : "";
+            Settings.GameMode ? IslandLocale.T("system.pause","Пауза") : "";
         if (_view == View.Activities)
         {
-            ActivitiesPage.Refresh(_activities);
+            ActivitiesPage.Refresh(PrivateFiles ? _activities.Select(RedactTask).ToArray() : _activities);
             UpdateTargets();
         }
         var task = _activities.FirstOrDefault();
@@ -87,6 +94,7 @@ public partial class MainWindow
             ActivityHit.ToolTip = ActivityView.ToolTip = null;
             return;
         }
+        if (PrivateFiles) task = RedactTask(task);
         LiveName.Text = task.Name;
         LiveMore.Text = _activities.Length > 1 ? "+" + (_activities.Length - 1) : "";
         LiveValue.Text = task.Value;

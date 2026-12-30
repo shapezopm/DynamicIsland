@@ -38,6 +38,10 @@ sealed class BrowserLikes : IDisposable
 
     sealed record Transfer(int Id,string Name,string Started,long Received,long Total,bool Paused);
     static readonly ConcurrentDictionary<Guid,(Connection Owner,LiveTask[] Rows)> Transfers=new();
+    internal sealed record BufferSignal(string State, string Title, double Position, double Duration, int Tab, int Frame,
+        string Token, long ObservedAt, string Engine, string? Artist);
+    internal event Action<Guid,BufferSignal?>? BufferChanged;
+    internal event Action<string>? DownloadComplete;
     internal static LiveTask[] Downloads()=>Transfers.Values.SelectMany(t=>t.Rows).ToArray();
 
     static void SetDownloads(Connection owner,JsonElement items)
@@ -47,12 +51,30 @@ sealed class BrowserLikes : IDisposable
         {
             if(d.Id<0 || string.IsNullOrEmpty(d.Started) || string.IsNullOrWhiteSpace(d.Name) || d.Received<0) continue;
             int? pct=d.Total>0 ? (int)Math.Clamp(100d*d.Received/d.Total,0,99) : null;
-            static string Size(long n)=>n>=1073741824 ? $"{n/1073741824d:0.##} ГБ" : n>=1048576 ? $"{n/1048576d:0.#} МБ" : $"{n/1024} КБ";
-            string info=(d.Paused?"Пауза":"Браузер")+" · "+Size(d.Received)+(d.Total>0?" из "+Size(d.Total):"");
+            static string Size(long n) {
+                var culture=IslandLocale.Culture(); // Binary IEC units have a language-independent symbol.
+                return n>=1073741824 ? (n/1073741824d).ToString("0.##",culture)+" GiB" : n>=1048576 ? (n/1048576d).ToString("0.#",culture)+" MiB" : (n/1024).ToString(culture)+" KiB";
+            }
+            string info=(d.Paused?IslandLocale.T("media.paused", "Пауза"):IslandLocale.T("media.browser", "Браузер"))+" · "+Size(d.Received)+(d.Total>0?" / "+Size(d.Total):"");
             rows.Add(new(d.Name,info,pct.HasValue?$"{pct}%":"",pct,true,d.Paused,Paused:d.Paused,
                 Browser:owner.Id,DownloadId:d.Id,Started:d.Started));
         }
         Transfers[owner.Id]=(owner,rows.ToArray());
+    }
+
+    internal async void RefreshDownloadPermissions()
+    {
+        foreach (var connection in _connections.Values.Where(c => !c.SpotifyDesktop))
+        {
+            using var timeout = new CancellationTokenSource(3000);
+            try
+            {
+                await connection.SendLock.WaitAsync(timeout.Token);
+                try { await SendAsync(connection.Socket, new { completedFiles = Settings.ShelfNotices }, timeout.Token); }
+                finally { connection.SendLock.Release(); }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException) { }
+        }
     }
 
     internal static async Task<bool> ChangeDownload(LiveTask t)
@@ -141,7 +163,7 @@ sealed class BrowserLikes : IDisposable
             try
             {
                 connection = candidate;
-                await SendAsync(socket, new { ready = true }, timeout.Token);
+                await SendAsync(socket, new { ready = true, completedFiles = Settings.ShelfNotices && !spotifyDesktop }, timeout.Token);
                 _connections.TryAdd(candidate.Id, candidate);
             }
             finally { candidate.SendLock.Release(); }
@@ -152,6 +174,17 @@ sealed class BrowserLikes : IDisposable
                 if (message == "ping") continue;
                 using var result = JsonDocument.Parse(message);
                 var root = result.RootElement;
+                if (!spotifyDesktop && root.TryGetProperty("bufferState", out var signal))
+                {
+                    if (signal.Deserialize<BufferSignal>(Json) is { } sample) BufferChanged?.Invoke(connection.Id,sample);
+                    continue;
+                }
+                if (!spotifyDesktop && root.TryGetProperty("completedFile", out var file))
+                {
+                    if (Settings.ShelfNotices && file.ValueKind == JsonValueKind.String && file.GetString() is { } completedPath)
+                        DownloadComplete?.Invoke(completedPath);
+                    continue;
+                }
                 if(!spotifyDesktop && root.TryGetProperty("downloads",out var downloads))
                 {
                     SetDownloads(connection,downloads);
@@ -172,6 +205,7 @@ sealed class BrowserLikes : IDisposable
         {
             if (connection is not null)
             {
+                BufferChanged?.Invoke(connection.Id,null);
                 Transfers.TryRemove(connection.Id,out _);
                 _connections.TryRemove(connection.Id, out _);
                 foreach (var request in connection.Requests.Values) request.TrySetResult(null);

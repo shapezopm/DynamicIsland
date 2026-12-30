@@ -60,13 +60,3 @@ public sealed class LiveShadow : FrameworkElement
         }
     }
 }
-
-public partial class MainWindow
-{
-    void UpdateMiniProgress()
-    {
-        double p = _media.Progress;
-        MiniProgressScale.ScaleX = Settings.MiniProgress && _media.Duration > TimeSpan.Zero && double.IsFinite(p)
-            ? Math.Clamp(p,0,1) : 0;
-    }
-}

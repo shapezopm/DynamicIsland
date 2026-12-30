@@ -48,21 +48,36 @@ public sealed class VoiceIcon : FrameworkElement
         set => SetValue(FillProperty, value);
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == IconPackTheme.PackProperty) InvalidateVisual();
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double size = Math.Min(ActualWidth, ActualHeight);
         if (size <= 0) return;
-        Draw(dc, Kind, Fill, (ActualWidth - size) / 2, (ActualHeight - size) / 2, size);
+        Draw(dc, Kind, Fill, (ActualWidth - size) / 2, (ActualHeight - size) / 2, size,
+            pack: IconPackTheme.GetPack(this));
     }
 
     /// <summary>Рисует значок в квадрате со стороной <paramref name="size"/>; мелким значкам нужна толще линия.</summary>
-    internal static void Draw(DrawingContext dc, VoiceGlyph kind, Brush fill, double left, double top, double size, double stroke = Stroke)
+    internal static void Draw(DrawingContext dc, VoiceGlyph kind, Brush fill, double left, double top, double size, double stroke = Stroke, IslandIconPack pack = IslandIconPack.Dynamic)
     {
         double scale = size / Grid;
         if (scale <= 0) return;
 
         dc.PushTransform(new TranslateTransform(left, top));
         dc.PushTransform(new ScaleTransform(scale, scale));
+        if (pack is IslandIconPack.Puffy)
+        {
+            PuffyVoiceArt.Draw(dc, kind, fill, size, stroke);
+            dc.Pop();
+            dc.Pop();
+            return;
+        }
+
         var pen = new Pen(fill, stroke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
 
         switch (kind)

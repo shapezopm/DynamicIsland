@@ -8,7 +8,7 @@ namespace DynamicIsland;
 public partial class MainWindow
 {
     bool _installingDiscordPlugin, _pluginLinked;
-    string? _pluginMessage;
+    Func<string>? _pluginMessage;
     Panel _discordPluginBackPanel = Panel.Discord;
 
     bool VencordPluginConnected => _discord.IsBridgeConnected
@@ -21,7 +21,7 @@ public partial class MainWindow
         {
             _pluginMessage = null;
             if (!_discordDemo && DiscordActive)
-                Notify(Glyph.Check, _green, VencordPluginConnected ? "Vencord" : "BetterDiscord", "Плагин подключён",
+                Notify(Glyph.Check, _green, VencordPluginConnected ? "Vencord" : "BetterDiscord", IslandLocale.T("system.connectedPlugin","Плагин подключён"),
                     key: "discord-plugin", isRelevant: () => DiscordActive && _discord.IsBridgeConnected,
                     logo: new System.Windows.Media.Imaging.BitmapImage(
                         new Uri(VencordPluginConnected ? "pack://application:,,,/Assets/Discord/Vencord.png"
@@ -38,20 +38,20 @@ public partial class MainWindow
         bool betterConnected = !_discordDemo && _discord.IsBridgeConnected && !vencordConnected;
         bool betterFound = PluginInstaller.HasBetterDiscord;
         bool betterInstalled = PluginInstaller.HasBetterDiscordPlugin;
-        BetterDiscordPluginState.Text = betterConnected ? "Подключён"
-            : betterInstalled ? "Файл установлен" : betterFound ? "Нет плагина" : "Мод не найден";
+        BetterDiscordPluginState.Text = betterConnected ? IslandLocale.T("menu.discordConnected","Подключён")
+            : betterInstalled ? IslandLocale.T("system.installed","Файл установлен") : betterFound ? IslandLocale.T("system.missingPlugin","Нет плагина") : IslandLocale.T("system.modMissing","Мод не найден");
         BetterDiscordPluginDot.Fill = betterConnected ? _green : betterInstalled ? _indigo : betterFound ? _orange : _red;
-        BetterDiscordPluginActionText.Text = betterInstalled ? "Открыть папку плагинов" : "Установить плагин";
+        BetterDiscordPluginActionText.Text = betterInstalled ? IslandLocale.T("system.openPluginFolder","Открыть папку плагинов") : IslandLocale.T("system.installPlugin","Установить плагин");
         BetterDiscordPluginActionIcon.Kind = betterInstalled ? Glyph.Folder : Glyph.Plus;
         BetterDiscordPluginAction.SetVisible(betterFound);
         BetterDiscordPluginAction.IsEnabled = !_installingDiscordPlugin;
         BetterDiscordPluginExport.IsEnabled = !_installingDiscordPlugin;
 
         bool vencordFound = vencordConnected || PluginInstaller.HasVencord;
-        VencordPluginState.Text = vencordConnected ? "Подключён" : vencordFound ? "Не подключён" : "Мод не найден";
+        VencordPluginState.Text = vencordConnected ? IslandLocale.T("menu.discordConnected","Подключён") : vencordFound ? IslandLocale.T("system.notConnected","Не подключён") : IslandLocale.T("system.modMissing","Мод не найден");
         VencordPluginDot.Fill = vencordConnected ? _green : vencordFound ? _orange : _red;
-        DiscordPluginFeedback.Text = _pluginMessage
-            ?? (betterInstalled && !betterConnected ? "Включите DynamicIslandDiscordBridge в Discord." : "");
+        DiscordPluginFeedback.Text = _pluginMessage?.Invoke()
+            ?? (betterInstalled && !betterConnected ? IslandLocale.F("system.enableBridge","Включите {0} в Discord.","DynamicIslandDiscordBridge") : "");
         DiscordPluginFeedback.SetVisible(DiscordPluginFeedback.Text.Length > 0);
 
         DiscordPluginRows.Measure(new Size(DiscordPluginPage.Width, double.PositiveInfinity));
@@ -69,12 +69,13 @@ public partial class MainWindow
             OpenPluginLocation(PluginInstaller.BetterDiscordPath);
             return;
         }
-        await RunPluginActionAsync(PluginInstaller.InstallBetterDiscordAsync, "Включите DynamicIslandDiscordBridge в Discord.");
+        await RunPluginActionAsync(PluginInstaller.InstallBetterDiscordAsync, () => IslandLocale.F("system.enableBridge","Включите {0} в Discord.","DynamicIslandDiscordBridge"));
     }
 
     void CopyBetterDiscordPluginPath_Click(object sender, RoutedEventArgs e)
     {
-        _pluginMessage = Copy(PluginInstaller.BetterDiscordPath) ? "Путь скопирован" : "Не удалось скопировать путь.";
+        bool copied = Copy(PluginInstaller.BetterDiscordPath);
+        _pluginMessage = () => copied ? IslandLocale.T("system.copied","Путь скопирован") : IslandLocale.T("system.copyError","Не удалось скопировать путь.");
         RefreshDiscordPluginPage();
     }
 
@@ -101,7 +102,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             App.Log(ex);
-            _pluginMessage = "Не удалось открыть. Попробуйте ещё раз.";
+            _pluginMessage = () => IslandLocale.T("system.openError","Не удалось открыть. Попробуйте ещё раз.");
             RefreshDiscordPluginPage();
         }
     }
@@ -112,17 +113,17 @@ public partial class MainWindow
         var dialog = new SaveFileDialog
         {
             FileName = PluginInstaller.FileName,
-            Filter = "Плагин BetterDiscord (*.plugin.js)|*.plugin.js",
+            Filter = IslandLocale.T("system.pluginType","Плагин BetterDiscord") + " (*.plugin.js)|*.plugin.js",
             InitialDirectory = PluginInstaller.HasBetterDiscord ? PluginInstaller.BetterDiscordPath : "",
         };
         if (dialog.ShowDialog(this) != true) return;
-        await RunPluginActionAsync(() => PluginInstaller.SaveAsync(dialog.FileName), "Файл сохранён.");
+        await RunPluginActionAsync(() => PluginInstaller.SaveAsync(dialog.FileName), () => IslandLocale.T("system.fileSaved","Файл сохранён."));
     }
 
-    async Task RunPluginActionAsync(Func<Task> action, string successMessage)
+    async Task RunPluginActionAsync(Func<Task> action, Func<string> successMessage)
     {
         _installingDiscordPlugin = true;
-        _pluginMessage = "Подготавливаю файл…";
+        _pluginMessage = () => IslandLocale.T("system.preparing","Подготавливаю файл…");
         RefreshDiscordPluginPage();
         try
         {
@@ -132,7 +133,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             App.Log(ex);
-            _pluginMessage = "Не удалось записать файл. Проверьте папку.";
+            _pluginMessage = () => IslandLocale.T("system.writeError","Не удалось записать файл. Проверьте папку.");
         }
         finally
         {

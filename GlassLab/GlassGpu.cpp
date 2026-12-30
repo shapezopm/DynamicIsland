@@ -81,7 +81,7 @@ struct GlassGpu {
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1Effect> blur;
     ComPtr<ID2D1Bitmap1> target,source;
-    RECT area{};
+    RECT area{},desktopArea{};
     std::atomic<float> sigma{12};
     std::atomic<bool> stop{false};
     std::atomic<int> frames{0};
@@ -113,8 +113,10 @@ struct GlassGpu {
         area.top=rect.top-monitor.DesktopCoordinates.top;
         height=std::min(height,int(monitor.DesktopCoordinates.bottom-rect.top));
         area.right=area.left+width; area.bottom=area.top+height;
-        if(area.left<0 || area.top<0 || area.right>monitor.DesktopCoordinates.right-monitor.DesktopCoordinates.left ||
-           area.bottom>monitor.DesktopCoordinates.bottom-monitor.DesktopCoordinates.top)return E_INVALIDARG;
+        desktopArea={0,0,monitor.DesktopCoordinates.right-monitor.DesktopCoordinates.left,
+                          monitor.DesktopCoordinates.bottom-monitor.DesktopCoordinates.top};
+        RECT visible{};
+        if(!IntersectRect(&visible,&area,&desktopArea))return E_INVALIDARG;
         CHECK(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
         ComPtr<IDXGIOutput1> out1;
@@ -179,6 +181,9 @@ struct GlassGpu {
             int pad=int(3*amount)+4;
             RECT region{area.left+std::max(0,left-pad),area.top+std::max(0,top-pad),
                         area.left+std::min(W,right+pad),area.top+std::min(H,bottom+pad)};
+            RECT clipped{};
+            if(!IntersectRect(&clipped,&region,&desktopArea)){duplication->ReleaseFrame();continue;}
+            region=clipped;
             UINT bytes=0;
             if(lastBounds==packed && previous==amount && info.TotalMetadataBufferSize &&
                 SUCCEEDED(duplication->GetFrameDirtyRects(sizeof(dirty),dirty,&bytes)) && bytes==info.TotalMetadataBufferSize){

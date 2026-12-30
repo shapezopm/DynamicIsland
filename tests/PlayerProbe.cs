@@ -21,9 +21,10 @@ sealed partial class WindowProbe
         var update = Method("UpdatePlayerLyrics").CreateDelegate<Action<bool>>(window);
         var page = window.PlayerTimedViewport;
         int maxRows = 0;
-        var pixels = new byte[340 * 64 * 4];
+        int pixelHeight = (int)Math.Ceiling(page.Height);
+        var pixels = new byte[340 * pixelHeight * 4];
         using var checksum = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var bitmap = new RenderTargetBitmap(340, 64, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(340, pixelHeight, 96, 96, PixelFormats.Pbgra32);
         var trackSizes = new[] { 1, 3, 15, 97, 180, 1200, 94, 10 };
         var times = new List<double>();
         var getWords = typeof(Lyric).GetField("_words", Flags)!;
@@ -66,10 +67,18 @@ sealed partial class WindowProbe
                 clock.AnchorPosition(lines[at].Time + TimeSpan.FromMilliseconds(500));
                 update(true);
                 Flush();
-                var current = window.PlayerLyricLines.Children.OfType<Lyric>().SingleOrDefault(v => v.Opacity > .99);
+                var rows = window.PlayerLyricLines.Children.OfType<Lyric>();
+                var current = rows.SingleOrDefault(v => v.Opacity > .99);
                 if (current == null || !Equals(getWords.GetValue(current), lines[at].Text)) throw new Exception($"Wrong row {at} of {count}");
                 double middle = current.TranslatePoint(new Point(0,current.ActualHeight/2), page).Y;
-                if (Math.Abs(middle - page.Height/2) > 1) throw new Exception($"Wrong anchor {middle} at {at}/{count}");
+                if (middle < current.ActualHeight/2 || middle > page.Height/2 + 1) throw new Exception($"Wrong reading anchor {middle} at {at}/{count}");
+                if (at + 1 < count)
+                {
+                    var next = rows.Single(v => Equals(getWords.GetValue(v), lines[at+1].Text));
+                    double nextTop=next.TranslatePoint(new Point(),page).Y;
+                    if(nextTop+16>page.Height-2)
+                        throw new Exception($"No readable upcoming baseline {nextTop} at {at}/{count}");
+                }
                 if (current.Progress < .01 || current.Progress > 1) throw new Exception($"Wrong progress {current.Progress}");
                 bitmap.Clear();
                 bitmap.Render(page);
@@ -80,7 +89,7 @@ sealed partial class WindowProbe
                     var full=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
                     full.Render(root);
                     var pos=page.TranslatePoint(new Point(),root);
-                    var crop=new CroppedBitmap(full,new Int32Rect((int)pos.X-10,(int)pos.Y-20,360,104));
+                    var crop=new CroppedBitmap(full,new Int32Rect((int)pos.X-10,(int)pos.Y-20,360,pixelHeight+20));
                     encoder.Frames.Add(BitmapFrame.Create(crop));
                     using var file=System.IO.File.Create(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"IslandFrame-lyric"+at+".png"));
                     encoder.Save(file);

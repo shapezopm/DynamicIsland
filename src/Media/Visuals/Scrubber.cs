@@ -28,7 +28,9 @@ public sealed class Scrubber : FrameworkElement
     ButtonBase? _row;
     bool _dragging;
     long _pressedAt;
-    double _grabbedShare, _grabbedAt, _travelOnScreen;
+    double _grabbedShare, _travelOnScreen;
+    Point _grabbedAt;
+    Vector _screenAxis;
 
     public Scrubber()
     {
@@ -37,6 +39,7 @@ public sealed class Scrubber : FrameworkElement
     }
 
     public event EventHandler? Changed;
+    internal event EventHandler? DragReleased;
 
     public double Minimum { get; set; }
 
@@ -94,7 +97,12 @@ public sealed class Scrubber : FrameworkElement
             _row = row;
             row.PreviewMouseLeftButtonDown += OnRowDown;
             row.PreviewMouseMove += OnRowMove;
-            row.PreviewMouseLeftButtonUp += (_, _) => _dragging = false;
+            row.PreviewMouseLeftButtonUp += (_, _) =>
+            {
+                if (!_dragging) return;
+                _dragging = false;
+                DragReleased?.Invoke(this, EventArgs.Empty);
+            };
             row.LostMouseCapture += (_, _) => _dragging = false;
             return;
         }
@@ -108,8 +116,10 @@ public sealed class Scrubber : FrameworkElement
         bool onKnob = Math.Abs(x - KnobCenter(_share.Target)) <= KnobGrab;
         _dragging = true;
         _grabbedShare = onKnob ? _share.Target : Math.Clamp((x - KnobWidth / 2) / travel, 0, 1);
-        _grabbedAt = OnScreen(x);
-        _travelOnScreen = Math.Max(OnScreen(travel) - OnScreen(0), 1);
+        _grabbedAt=PointToScreen(new Point(x,0));
+        Vector axis=PointToScreen(new Point(travel,0))-PointToScreen(new Point(0,0));
+        _travelOnScreen=Math.Max(axis.Length,1);
+        _screenAxis=axis.Length>0?axis/axis.Length:new Vector(1,0);
         _pressedAt = Stopwatch.GetTimestamp();
         _press.Tune(900, 38);
         _press.Target = 1;
@@ -120,8 +130,10 @@ public sealed class Scrubber : FrameworkElement
     void OnRowMove(object sender, MouseEventArgs e)
     {
         if (!_dragging || e.LeftButton != MouseButtonState.Pressed) return;
-        MoveTo(_grabbedShare + (OnScreen(e.GetPosition(this).X) - _grabbedAt) / _travelOnScreen);
+        MoveTo(_grabbedShare + ProjectedShare(PointToScreen(new Point(e.GetPosition(this).X,0))-_grabbedAt,_screenAxis,_travelOnScreen));
     }
+
+    internal static double ProjectedShare(Vector movement,Vector unitAxis,double travel) => Vector.Multiply(movement,unitAxis)/Math.Max(travel,1);
 
     void MoveTo(double share)
     {
@@ -131,8 +143,6 @@ public sealed class Scrubber : FrameworkElement
         Set(value, true);
         Changed?.Invoke(this, EventArgs.Empty);
     }
-
-    double OnScreen(double x) => PointToScreen(new Point(x, 0)).X;
 
     double ShareOf(double value) => Math.Clamp((value - Minimum) / (Maximum - Minimum), 0, 1);
 

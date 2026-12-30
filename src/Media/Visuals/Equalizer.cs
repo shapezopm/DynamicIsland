@@ -141,6 +141,17 @@ public sealed class Equalizer : FrameworkElement
         else if (spectrum != null) FollowSpectrum(spectrum, dt);
         else FollowPeak(peak, t);
 
+        return Smooth(dt);
+    }
+
+    internal void FollowPreviewBands(double[] levels,double dt)
+    {
+        for(int i=0;i<_bars;i++) _targets[i]=levels[_bandOfBar[i]%levels.Length];
+        Smooth(dt);
+    }
+
+    bool Smooth(double dt)
+    {
         double rise = 1 - Math.Exp(-dt / AttackSeconds), fall = 1 - Math.Exp(-dt / ReleaseSeconds);
         bool moved = false;
         for (int i = 0; i < _bars; i++)

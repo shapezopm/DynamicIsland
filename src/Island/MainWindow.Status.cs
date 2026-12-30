@@ -19,7 +19,7 @@ public partial class MainWindow
     const double ChargeFillWidth = 20;
     const double FullscreenEntryDepth = 18, FullscreenEntryPadding = 22;
     const int HeadsetLowPercent = 20, HeadsetCriticalPercent = 10;
-    const string MutedLabel = "выкл";
+    static string MutedLabel => IslandLocale.T("shell.off", "выкл");
     static readonly TimeSpan OvershootHold = TimeSpan.FromMilliseconds(140);
     static readonly CultureInfo Russian = new("ru-RU");
 
@@ -36,11 +36,28 @@ public partial class MainWindow
     bool HiddenByFullscreen => _hiddenByFullscreen && !_revealedInFullscreen;
     bool FullscreenClock => _hiddenByFullscreen && _fullscreenRevealAllowed && !_fullscreenExclusive;
 
+    partial void RefreshSystemLocale()
+    {
+        if (LoadedPage(View.Discord) || LoadedPage(View.DiscordMessages)) SyncDiscordTexts();
+        if (LoadedPage(View.DiscordPlugin)) RefreshDiscordPluginPage();
+        if (LoadedPage(View.RecordSet)) SyncRecordSetPage();
+        if (LoadedPage(View.Smart)) SyncSmart(false);
+        if (LoadedPage(View.Update)) RefreshUpdatePage();
+        if (LoadedPage(View.Shelf))
+        {
+            ShelfHintText.Text = _dragOver ? IslandLocale.T("system.drop","Отпустите, чтобы положить") : IslandLocale.T("system.dragFiles","Перетащите сюда файлы");
+            ShelfClearLabel.Text = _confirmClear ? IslandLocale.T("system.sure","Точно?") : IslandLocale.T("system.clear","Очистить");
+            foreach (var tile in _tiles.Values) tile.RefreshLocale();
+        }
+        if (_activitiesPage is { IsVisible:true } acts) acts.Refresh(PrivateFiles ? _activities.Select(RedactTask).ToArray() : _activities);
+        _mixerPage?.RefreshLocale();
+    }
+
     void UpdateClock()
     {
         DateTime now = DateTime.Now;
         BigClock.Text = ClockTimeText(TimeOnly.FromDateTime(now));
-        BigDate.Text = now.ToString("dddd, d MMMM", Russian);
+        BigDate.Text = LocaleWeekDate(now);
         UpdateMiniIsland(now, MiniWeatherReport());
         if (_view == View.ClockSettings && _clockSettingsPage == ClockSettingsPage.Main)
             UpdateClockPreferenceTime(now);
@@ -84,8 +101,20 @@ public partial class MainWindow
         {
             PillShape shape = ShapeOf(_revealedInFullscreen ? _view : View.Idle);
             double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
-            show = InFullscreenRevealArea(_fullscreenScreen, Native.CursorPosition,
-                new Size(shape.Width, shape.Height), dpi, Settings.Scale / 100d, Settings.Gap, _revealedInFullscreen, _displays.Length > 0 ? Home.IslandCenter(dpi).X : null);
+            var pointer=Native.CursorPosition;
+            var bounds=_fullscreenScreen;
+            if(_dockSide!=0 && bounds.Contains(pointer))
+            {
+                if(_dockSide==1) pointer.Y=bounds.Top+Math.Max(0,bounds.Bottom-1-pointer.Y);
+                else
+                {
+                    double depth=_dockSide==2 ? pointer.X-bounds.Left : bounds.Right-1-pointer.X;
+                    pointer=new Point(pointer.Y-bounds.Top,Math.Max(0,depth));
+                    bounds=new Rect(0,0,bounds.Height,bounds.Width);
+                }
+            }
+            show = InFullscreenRevealArea(bounds,pointer,
+                new Size(shape.Width, shape.Height), dpi, Settings.Scale / 100d, Settings.Gap, _revealedInFullscreen);
         }
         if (_revealedInFullscreen != show)
         {
@@ -107,10 +136,10 @@ public partial class MainWindow
     }
 
     internal static bool InFullscreenRevealArea(Rect screen, Point pointer, Size island, double dpi,
-        double islandScale, double gap, bool revealed, double? anchorX = null)
+        double islandScale, double gap, bool revealed)
     {
         if (screen.IsEmpty || !screen.Contains(pointer)) return false;
-        double middle = anchorX ?? screen.Left + screen.Width / 2;
+        double middle = screen.Left + screen.Width / 2;
         double halfWidth = (island.Width * islandScale / 2 + (revealed ? 52 : FullscreenEntryPadding)) * dpi;
         double depth = (revealed ? island.Height * islandScale + gap + 16 : FullscreenEntryDepth) * dpi;
         return Math.Abs(pointer.X - middle) <= halfWidth && pointer.Y - screen.Top <= depth;
@@ -122,7 +151,8 @@ public partial class MainWindow
         if (_audio.TryTakeSwitch(out AudioService.Output device))
         {
             _lastVolume = VolumeUnknown;
-            ReadHeadset(device, true);
+            SyncDucking(true);
+            ReadHeadset(device, Settings.OutputNotice && Settings.Alerts && !PausedNotice("Devices"));
         }
         bool first = _lastVolume < 0;
         if (!first && Math.Abs(level - _lastVolume) < VolumeChangeThreshold && muted == _lastMuted) return;
@@ -254,6 +284,7 @@ public partial class MainWindow
         InfoBatRow.SetVisible(hasBattery);
         if (!hasBattery) return;
 
+        CheckLowBattery(percent, plugged);
         InfoBat.Text = percent + "%";
         InfoBat.Foreground = plugged ? _green : Brushes.White;
 
@@ -298,12 +329,13 @@ public partial class MainWindow
         PlayerHeadsetIcon.Fill = PlayerHeadsetText.Foreground = low ? _red : _dim;
         if (output == null) return;
 
-        string name = device.Name.Length > 0 ? device.Name : "Вывод звука";
+        string name = device.Name.Length > 0 ? device.Name : IslandLocale.T("system.output","Вывод звука");
         bool Passed(int mark) => was > mark && level <= mark;
         if (announce && known)
             ShowHeadset(name, HeadsetModel(device), level, low);
         else if (announce)
-            Notify(icon, Brushes.White, device.Kind.Length > 0 ? device.Kind : "Аудиоустройство", name);
+            Notify(icon, Brushes.White, device.Kind.Length > 0 ? device.Kind : IslandLocale.T("system.device","Аудиоустройство"), name,
+                open: ChooseAudioDevice, actionLabel: IslandLocale.T("system.choose","Выбрать"), category: "Devices", isRelevant: () => _audio.Device == device);
         else if (known && (Passed(HeadsetLowPercent) || Passed(HeadsetCriticalPercent)))
             ShowHeadset(name, HeadsetModel(device), level, true);
     }
@@ -342,7 +374,7 @@ public partial class MainWindow
         if (first) return;
 
         FocusIcon.Fill = FocusText.Foreground = quiet ? _indigo : _dim;
-        FocusText.Text = quiet ? "Вкл." : "Выкл.";
+        FocusText.Text = quiet ? IslandLocale.T("shell.on","Вкл.") : IslandLocale.T("shell.off","Выкл.");
         ShowTransient(View.Focus, FocusSeconds);
 
         IEasingFunction ease = quiet ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 } : new CubicEase { EasingMode = EasingMode.EaseOut };

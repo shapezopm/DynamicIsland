@@ -11,10 +11,14 @@ public partial class MainWindow
     const double MaxVisibleSourceRowsHeight = 3 * 48;
     static readonly JsonSerializerOptions LyricsReportOptions = new() { WriteIndented = true };
 
+    internal static string DisplayLyricProvider(string id) => id == SourceApp.SpotifyLyricsProvider ? "Spotify · " + IslandLocale.T("media.desktopApp", "Приложение") : id;
+
     void RefreshLyricsSourceButton(LyricsResult result)
     {
         PlayerLyricSourcesAction.Visibility = _media.HasTrack && Settings.Lyrics ? Visibility.Visible : Visibility.Collapsed;
-        string label = result.Candidate?.ProviderId ?? "Источники";
+        bool timed = result.Status == LyricsStatus.Synced && result.Lines.Length > 0
+            && result.Track is { PositionQuality: not PositionQuality.Unknown };
+        string label = timed ? IslandLocale.T("media.sources", "Источники") : result.Candidate is {} c ? DisplayLyricProvider(c.ProviderId) : IslandLocale.T("media.sources", "Источники");
         string content = label + (_lyrics.IsSearchingSources ? " …" : "") + " ›";
         if (!Equals(PlayerLyricSourcesAction.Content, content)) PlayerLyricSourcesAction.Content = content;
         if (_panel == Panel.LyricsSources) RefreshLyricsSourcePanel();
@@ -22,6 +26,7 @@ public partial class MainWindow
 
     void LyricsSources_Click(object sender, RoutedEventArgs e)
     {
+        if (PrivateMusic) return;
         e.Handled = true;
         if (CurrentLyricsResult().Track is null) return;
         SetTextEntry(false);
@@ -35,39 +40,39 @@ public partial class MainWindow
         LyricsResult result = CurrentLyricsResult();
         TrackSnapshot? track = result.Track;
         TrackSnapshot? lookup = _lyrics.SearchTrack ?? track;
-        LyricsSourcesTitle.Text = lookup is null ? "Трек сменился"
+        LyricsSourcesTitle.Text = lookup is null ? IslandLocale.T("media.sourceChanged", "Трек сменился")
             : string.IsNullOrWhiteSpace(lookup.Artist) ? lookup.Title : lookup.Artist + " — " + lookup.Title;
-        LyricsSourcesTitle.ToolTip = track is null ? null : "Исходные данные: " + track.Artist + " — " + track.Title;
+        LyricsSourcesTitle.ToolTip = track is null ? null : IslandLocale.F("media.source","Источник: {0}",track.Artist+" — "+track.Title);
         LyricsCandidate[] candidates = _lyrics.Candidates;
         bool spotify = result.Candidate?.ProviderId == SourceApp.SpotifyLyricsProvider;
         LyricsSourceRows.Children.Clear();
         bool hidden = _lyrics.IsOff && track is not null;
-        LyricsSourceVisibility.Content = hidden ? "Вернуть текст" : "Скрыть текст";
-        LyricsSourceVisibility.ToolTip = hidden ? "Снова показывать текст этого трека" : "Убрать текст только для этого трека";
+        LyricsSourceVisibility.Content = hidden ? IslandLocale.T("media.showLyrics", "Вернуть текст") : IslandLocale.T("media.hideLyrics", "Скрыть текст");
+        LyricsSourceVisibility.ToolTip = hidden ? IslandLocale.T("media.showLyrics", "Снова показывать текст этого трека") : IslandLocale.T("media.hideLyrics", "Убрать текст только для этого трека");
         LyricsSourceVisibility.IsEnabled = track is not null && (hidden || result.Candidate is not null || _lyrics.IsSearchingSources);
-        LyricsSourceVisibilityState.Text = hidden ? "Текст скрыт для этого трека" : "Текст этого трека";
+        LyricsSourceVisibilityState.Text = hidden ? IslandLocale.T("media.trackHidden", "Текст скрыт для этого трека") : IslandLocale.T("media.trackLyrics", "Текст этого трека");
         if (track is not null && !hidden)
         {
             bool automatic = !_lyrics.HasManualSelection && !_lyrics.IsOff;
-            AddSourceRow("Автоматически", automatic, true,
+            AddSourceRow(IslandLocale.T("media.auto", "Автоматически"), automatic, true,
                 async () =>
                 {
                     if (!_lyrics.HasManualSelection || !track.SameIdentity(CurrentLyricsResult().Track)) return;
                     await _lyrics.UseAutomaticAsync(track);
-                }, "Выбирать лучший доступный вариант");
+                }, IslandLocale.T("media.bestSource", "Выбирать лучший доступный вариант"));
             foreach (LyricsCandidate candidate in candidates)
             {
                 bool current = SameLyricsSource(candidate, result.Candidate);
                 string credit = candidate.Artist + " — " + candidate.Title;
-                AddSourceRow(candidate.ProviderId + " · " + (LyricsMatcher.Manual(lookup ?? track, candidate).Status
-                    is LyricsStatus.Synced or LyricsStatus.AwaitingVerification ? "по строкам" : "обычный текст"),
+                AddSourceRow(DisplayLyricProvider(candidate.ProviderId) + " · " + (LyricsMatcher.Manual(lookup ?? track, candidate).Status
+                    is LyricsStatus.Synced or LyricsStatus.AwaitingVerification ? IslandLocale.T("media.lineSync", "по строкам") : IslandLocale.T("media.plain", "обычный текст")),
                     !automatic && current, LyricsSearchPreferences.ValidCandidate(candidate),
                     () => { _lyrics.SelectCandidate(track, candidate); },
-                    automatic && current ? "Сейчас · " + credit : credit);
+                    automatic && current ? IslandLocale.T("media.selected", "Выбрано") + " · " + credit : credit);
             }
             if (spotify)
-                AddSourceRow(SourceApp.SpotifyLyricsProvider + " · обычный текст", !automatic, false,
-                    () => { }, "Сейчас · текст из открытой панели Spotify");
+                AddSourceRow(DisplayLyricProvider(SourceApp.SpotifyLyricsProvider) + " · " + IslandLocale.T("media.plain", "Обычный текст"), !automatic, false,
+                    () => { }, IslandLocale.T("media.selected", "Выбрано") + " · " + ("Spotify") + " · " + IslandLocale.T("media.desktopApp", "Приложение"));
         }
         if (hidden || candidates.Length == 0 && !spotify)
             LyricsSourceRows.Children.Add(new Border
@@ -75,10 +80,10 @@ public partial class MainWindow
                 Margin = new(3, 3, 3, 3), Padding = new(9, 6, 9, 6),
                 Child = new TextBlock
                 {
-                    Text = hidden ? "Для остальных треков поиск работает как прежде." : _lyrics.IsSearchingSources ? "Поиск продолжается…" : result.Status == LyricsStatus.RateLimited
-                        ? "Источник ограничил запросы. Повторим позже" : result.Status == LyricsStatus.ProviderError
-                        ? "Источник временно недоступен" : track is not null && SourceApp.DesktopMusicService(track.SourceApp) == "Spotify"
-                        ? "Если текст есть в Spotify, откройте его кнопкой «Текст» в приложении." : "Подходящих вариантов пока нет",
+                    Text = hidden ? IslandLocale.T("media.otherTracks", "Для остальных треков поиск работает как прежде.") : _lyrics.IsSearchingSources ? IslandLocale.T("media.search", "Поиск продолжается…") : result.Status == LyricsStatus.RateLimited
+                        ? IslandLocale.T("media.rateLimited", "Поиск временно ограничен") + ". " + IslandLocale.T("media.autoRetry", "Повтор станет доступен автоматически.") : result.Status == LyricsStatus.ProviderError
+                        ? IslandLocale.T("media.unavailableSource", "Источник временно недоступен") : track is not null && SourceApp.DesktopMusicService(track.SourceApp) == "Spotify"
+                        ? IslandLocale.T("media.openSpotify", "Если текст есть в Spotify, откройте его кнопкой «Текст» в приложении.") : IslandLocale.T("media.notFound", "Текст не найден"),
                     Foreground = _dim, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
                 },
             });
@@ -129,7 +134,7 @@ public partial class MainWindow
             row.Background = Shades.White(.10);
             row.BorderBrush = Shades.White(.16);
         }
-        System.Windows.Automation.AutomationProperties.SetName(row, selected ? label + ", выбрано" : label);
+        System.Windows.Automation.AutomationProperties.SetName(row, selected ? label + ", " + IslandLocale.T("media.selected", "Выбрано") : label);
         row.Click += (_, e) => { e.Handled = true; action(); };
         LyricsSourceRows.Children.Add(row);
     }
@@ -163,12 +168,12 @@ public partial class MainWindow
         try
         {
             Clipboard.SetText(LyricsSourceDiagnostics.Text);
-            LyricsDiagnosticsCopy.Content = "Отчёт скопирован";
+            MediaCopyCaption(LyricsDiagnosticsCopy,"media.reportCopied","Отчёт скопирован");
         }
         catch (System.Runtime.InteropServices.ExternalException ex)
         {
             App.Log(ex);
-            LyricsDiagnosticsCopy.Content = "Повторить копирование";
+            MediaCopyCaption(LyricsDiagnosticsCopy,"media.reportCopy","Повторить копирование");
         }
     }
 
@@ -178,7 +183,7 @@ public partial class MainWindow
         LyricsDiagnosticsTitle.Text = LyricsSourcesTitle.Text;
         RefreshLyricsDiagnostics();
         LyricsSourceDiagnostics.ScrollToHome();
-        LyricsDiagnosticsCopy.Content = "Скопировать отчёт";
+        MediaCopyCaption(LyricsDiagnosticsCopy,"media.reportCopy","Скопировать отчёт");
         ShowPanel(Panel.LyricsDiagnostics);
         SetTextEntry(true, LyricsSourceDiagnostics);
     }

@@ -12,23 +12,24 @@ public partial class MainWindow
     static readonly TimeSpan MessageLifetime = TimeSpan.FromSeconds(45);
 
     sealed record PendingNotification(View View, double Seconds, Action Present,
-        string Key, Func<bool>? IsRelevant, TimeSpan ExpiresAt);
+        string Key, Func<bool>? IsRelevant, TimeSpan ExpiresAt, string? Category);
 
     readonly List<PendingNotification> _notifications = [];
     PendingNotification? _activeNotification;
     bool _notificationLeaving;
 
     void EnqueueNotification(View view, double seconds, Action present, string key,
-        Func<bool>? isRelevant = null, bool force = false)
+        Func<bool>? isRelevant = null, bool force = false, string? category = null)
     {
-        if (!force && Settings.GameMode) return;
+        category ??= view switch { View.Message => "Messages", View.Toast => "Tracks", _ => null };
+        if (!force && (Settings.GameMode || category != null && PausedNotice(category))) return;
         if (!force && view is View.Notice or View.Message &&
             (!Settings.Alerts || (MovedAway(Role.Notices) && !_screens.Any(s=>s.Kind==Role.Notices)))) return;
         // A track preview belongs to the compact island at the moment the track changes.
         if (!force && view == View.Toast && _panel != Panel.None) return;
 
         var item = new PendingNotification(view, seconds, present, key, isRelevant,
-            _clock.Elapsed + (view == View.Message ? MessageLifetime : NotificationLifetime));
+            _clock.Elapsed + (view == View.Message ? MessageLifetime : NotificationLifetime), category);
         if (force)
         {
             // The alarm and the QR picker need immediate feedback. Hide any outgoing notification first.
@@ -131,6 +132,7 @@ public partial class MainWindow
     {
         bool updateCover = _activeNotification?.View == View.Toast;
         _activeNotification = null;
+        _readyShelf = null;
         _notificationLeaving = false;
         _noticeOpen = _messageOpen = null;
         if (updateCover) SyncMediaCover();

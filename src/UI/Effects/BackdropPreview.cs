@@ -39,7 +39,7 @@ sealed class BackdropPreview : FrameworkElement
         IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible && (Kind != Backdrop.Aurora || Name != "Aurora") && SystemParameters.ClientAreaAnimation) _loop.Start();
+            if (_guideBands==null && IsVisible && (Kind != Backdrop.Aurora || Name != "Aurora") && SystemParameters.ClientAreaAnimation) _loop.Start();
             else _loop.Stop();
         };
     }
@@ -72,8 +72,22 @@ sealed class BackdropPreview : FrameworkElement
         return IsVisible;
     }
 
+    double[]? _guideBands;
+    internal void GuideFrame(double[] bands,double t)
+    {
+        if(_guideBands==null)_loop.Stop();
+        _guideBands=bands;
+        _time=t;
+        InvalidateVisual();
+    }
+
     double Level(double share)
     {
+        if(_guideBands is {} levels){
+            double x=Math.Clamp(share,0,1)*(levels.Length-1);
+            int i=(int)x;
+            return levels[i]+(levels[Math.Min(i+1,levels.Length-1)]-levels[i])*(x-i);
+        }
         double beat = Math.Pow(0.5 + 0.5 * Math.Sin(2 * Math.PI * BeatsPerSecond * _time), BeatSharpness);
         double ripple = Math.Sin(_time * RippleSpeed + share * RippleSpread);
         return Math.Clamp(QuietLevel + BeatGain * beat * (1 - HighsFalloff * share) + RippleGain * ripple, 0, 1);

@@ -11,7 +11,7 @@ public sealed class RowList : StackPanel
     const double Radius = 12;
     const double HoverOpacity = 0.12, PressOpacity = 0.21;
     const double PressInsetX = 5, PressInsetY = 2;
-    const double GlassBackInsetX = 7, GlassBackInsetY = 3;
+    const double BackInsetX = 6, BackInsetY = 4;
     const double AppearSquish = 0.6;
     const double HiddenBelow = 0.05;
 
@@ -40,10 +40,14 @@ public sealed class RowList : StackPanel
 
     readonly Spring _leading = new(0), _trailing = new(0);
     readonly Spring _shown = new(0), _squish = new(0);
-    readonly Spring _glassBack = new(0, 420, 38);
+    readonly Spring _back = new(0, 420, 38);
     readonly FrameLoop _loop;
-    bool _lit, _pressed;
+    bool _lit, _pressed, _reordering;
     UIElement? _highlightRow;
+    (Spring Left, Spring Right)? _sideEdges;
+    
+    // Opt in for a vertical list containing a row of smaller, independent controls.
+    internal void TrackRowSideEdges() => _sideEdges ??= (new Spring(0, 420, 42), new Spring(0, 420, 42));
 
     bool IsHorizontal => Orientation == Orientation.Horizontal;
 
@@ -53,6 +57,15 @@ public sealed class RowList : StackPanel
 
     public double? CellHighlightInset { get; set; }
     internal bool MatchHighlightToRowWidth { get; set; }
+    internal double HoverInset { get; set; }
+    internal double HoverStrength { get; set; } = 1;
+
+    internal void SetReorderActive(bool active)
+    {
+        if (_reordering == active) return;
+        _reordering = active;
+        Reset();
+    }
 
     internal void RefreshHighlightBounds()
     {
@@ -122,9 +135,15 @@ public sealed class RowList : StackPanel
 
     void UpdateHighlight()
     {
+        if (_reordering) return;
         UIElement? row = InternalChildren.Cast<UIElement>()
             .FirstOrDefault(item => item.IsMouseOver && !GetSuppressHover(item) && (item is ButtonBase || GetHoverButton(item) is not null));
         if (row == null && IsMouseOver && Mouse.DirectlyOver is Visual hit) row = NestedRow?.Invoke(hit);
+        ApplyHover(row);
+    }
+
+    void ApplyHover(UIElement? row)
+    {
         if (row != null) MoveTo(row);
 
         bool lit = row != null;
@@ -135,15 +154,20 @@ public sealed class RowList : StackPanel
         _pressed = pressed;
         _shown.Target = lit ? 1 : 0;
         _squish.Target = pressed ? 1 : 0;
-        if (IsHorizontal && !SystemParameters.ClientAreaAnimation)
+        if (!SystemParameters.ClientAreaAnimation)
         {
             _loop.Stop();
             _tileTop.Snap(_tileTop.Target);
+            if (_sideEdges is { } edges)
+            {
+                edges.Left.Snap(edges.Left.Target);
+                edges.Right.Snap(edges.Right.Target);
+            }
             _leading.Snap(_leading.Target);
             _trailing.Snap(_trailing.Target);
             _shown.Snap(_shown.Target);
             _squish.Snap(_squish.Target);
-            _glassBack.Snap(_glassBack.Target);
+            _back.Snap(_back.Target);
             ApplyHighlight();
             return;
         }
@@ -158,6 +182,16 @@ public sealed class RowList : StackPanel
         Vector offset = VisualTreeHelper.GetParent(row) == this
             ? VisualTreeHelper.GetOffset(row)
             : (Vector)row.TranslatePoint(new Point(), this);
+        if (_sideEdges is { } edges)
+        {
+            edges.Left.Target = offset.X;
+            edges.Right.Target = offset.X + row.RenderSize.Width;
+            if (_shown.Value < HiddenBelow)
+            {
+                edges.Left.Snap(edges.Left.Target);
+                edges.Right.Snap(edges.Right.Target);
+            }
+        }
         if (TileColumns > 0)
         {
             _tileTop.Target = offset.Y;
@@ -166,12 +200,12 @@ public sealed class RowList : StackPanel
         }
         double leading = IsHorizontal ? offset.X : offset.Y;
         double trailing = leading + (IsHorizontal ? row.RenderSize.Width : row.RenderSize.Height);
-        _glassBack.Target = Settings.GlassEnabled && (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
+        _back.Target = (IsHorizontal || GetIsBackAction(row)) ? 1 : 0;
         if (_shown.Value < HiddenBelow)
         {
             _leading.Snap(leading);
             _trailing.Snap(trailing);
-            _glassBack.Snap(_glassBack.Target);
+            _back.Snap(_back.Target);
             _squish.Value = AppearSquish;
             return;
         }
@@ -193,7 +227,7 @@ public sealed class RowList : StackPanel
         _highlightRow = null;
         _shown.Snap(0);
         _squish.Snap(0);
-        _glassBack.Snap(0);
+        _back.Snap(0);
         ApplyHighlight();
     }
 
@@ -204,27 +238,39 @@ public sealed class RowList : StackPanel
         if (TileColumns > 0) moving |= _tileTop.Advance(dt);
         moving |= _shown.Advance(dt);
         moving |= _squish.Advance(dt);
-        moving |= _glassBack.Advance(dt);
+        moving |= _back.Advance(dt);
+        if (_sideEdges is { } edges)
+        {
+            moving |= edges.Left.Advance(dt);
+            moving |= edges.Right.Advance(dt);
+        }
         ApplyHighlight();
         return moving;
     }
 
     void ApplyHighlight()
     {
-        double glass = Settings.GlassEnabled ? Math.Clamp(_glassBack.Value, 0, 1) : 0;
+        double back = Math.Clamp(_back.Value, 0, 1);
+        double glass = Settings.GlassEnabled ? back : 0;
         bool horizontal = IsHorizontal;
         bool fullCell = horizontal && CellHighlightInset.HasValue;
-        double x = fullCell ? CellHighlightInset.GetValueOrDefault() : horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + GlassBackInsetX * glass;
-        double y = fullCell ? 0 : horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + GlassBackInsetY * glass;
+        double x = fullCell ? CellHighlightInset.GetValueOrDefault() : horizontal ? 1 + 2 * _squish.Value : PressInsetX * _squish.Value + BackInsetX * back;
+        double y = fullCell ? 0 : horizontal ? 2 + _squish.Value : PressInsetY * _squish.Value + BackInsetY * back;
+        if (!horizontal && back == 0) { x += HoverInset; y += HoverInset; }
         double extent = Math.Max(_trailing.Value - _leading.Value - (horizontal ? x : y) * 2, 0);
-        _shape.RadiusX = _shape.RadiusY = fullCell ? 11 : horizontal ? 9 : Radius;
+        _shape.RadiusX = _shape.RadiusY = fullCell ? 11 : horizontal ? 9 : Math.Min(Radius, extent / 2);
         if (horizontal)
             _shape.Rect = new Rect(_leading.Value + x, y + (TileColumns > 0 ? _tileTop.Value : 0), extent,
                 Math.Max((TileColumns > 0 ? _tileHeight : ActualHeight) - y * 2, 0));
         else
         {
             double left = 0, width = ActualWidth;
-            if (_highlightRow is { } row && VisualTreeHelper.GetParent(row) == this)
+            if (_sideEdges is { } edges)
+            {
+                left = Math.Clamp(edges.Left.Value, 0, ActualWidth);
+                width = Math.Clamp(edges.Right.Value - left, 0, ActualWidth - left);
+            }
+            else if (_highlightRow is { } row && VisualTreeHelper.GetParent(row) == this)
             {
                 Rect bounds = row.TransformToAncestor(this).TransformBounds(new Rect(row.RenderSize));
                 left = bounds.Left;
@@ -234,7 +280,7 @@ public sealed class RowList : StackPanel
         }
         double shown = Math.Clamp(_shown.Value, 0, 1), pressed = Math.Clamp(_squish.Value, 0, 1);
         if (horizontal) shown *= 0.8;
-        _fill.Opacity = shown * (1 - glass) * (HoverOpacity + (PressOpacity - HoverOpacity) * pressed);
+        _fill.Opacity = shown * HoverStrength * (1 - glass) * (HoverOpacity + (PressOpacity - HoverOpacity) * pressed);
         _glassFill.Opacity = shown * glass * (0.85 + 0.15 * pressed);
     }
 }

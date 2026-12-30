@@ -16,14 +16,32 @@ public sealed class Segments : FrameworkElement
 
     readonly Spring _at = new(0, 520, 30);
     readonly Spring _selection = new(1, 520, 36);
+    readonly Spring _hoverAt = new(0, 620, 42), _hoverOpacity = new(0, 540, 43);
     readonly Shades _accentShades = new();
     readonly FrameLoop _loop;
     string[] _labels = [];
+    CultureInfo? _labelCulture;
+    FlowDirection _labelDirection=FlowDirection.LeftToRight;
+    internal void SetLabelCulture(WelcomeLanguages.Entry locale)
+    {
+        if(_labelCulture?.Name.Equals(locale.Tag,StringComparison.OrdinalIgnoreCase)==true)return;
+        _labelCulture=IslandLocale.Culture(locale.Tag);
+        _labelDirection=locale.Rtl?FlowDirection.RightToLeft:FlowDirection.LeftToRight;
+        InvalidateMeasure();InvalidateVisual();
+    }
     int _picked;
 
     public Segments()
     {
         _loop = new FrameLoop(Advance);
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) return;
+            _loop.Stop();
+            _at.Snap(_at.Target);
+            _selection.Snap(_selection.Target);
+            _hoverOpacity.Snap(0);
+        };
     }
 
     public Color? SelectionColor { get; set; }
@@ -31,6 +49,8 @@ public sealed class Segments : FrameworkElement
     public double SelectionRadius { get; set; } = KnobRadius;
     public double TrackOpacity { get; set; } = 0.1;
     public double SelectionOpacity { get; set; } = 0.2;
+    public bool ShowLabels { get; set; } = true;
+    internal Func<bool> AllowMotion { get; set; } = static () => SystemParameters.ClientAreaAnimation;
 
     public string Labels
     {
@@ -48,7 +68,7 @@ public sealed class Segments : FrameworkElement
         _picked = picked;
         double position = picked >= 0 ? picked : _at.Target;
         double opacity = picked >= 0 ? 1 : 0;
-        if (animate && SystemParameters.ClientAreaAnimation)
+        if (animate && AllowMotion())
         {
             if (_at.Target == position && _selection.Target == opacity) return;
             _at.Target = position;
@@ -58,10 +78,34 @@ public sealed class Segments : FrameworkElement
         else
         {
             _loop.Stop();
+            _hoverAt.Snap(_hoverAt.Target);
+            _hoverOpacity.Snap(_hoverOpacity.Target);
             _at.Snap(position);
             _selection.Snap(opacity);
             InvalidateVisual();
         }
+    }
+
+    // The pointer's soft highlight and the selected pill have separate springs.
+    internal void SetHover(int index)
+    {
+        bool on = IsVisible && index >= 0 && index < _labels.Length;
+        double position = on ? index : _hoverAt.Target;
+        double opacity = on ? 1 : 0;
+        bool animate = IsVisible && !Settings.GameMode && AllowMotion();
+        if (!animate)
+        {
+            _hoverAt.Snap(position);
+            _hoverOpacity.Snap(opacity);
+            InvalidateVisual();
+            return;
+        }
+        // On entry, light up under the pointer. Within the track, travel from the last cell.
+        if (on && _hoverOpacity.Target == 0 && _hoverOpacity.Value < .025) _hoverAt.Snap(position);
+        if (_hoverAt.Target == position && _hoverOpacity.Target == opacity) return;
+        _hoverAt.Target = position;
+        _hoverOpacity.Target = opacity;
+        _loop.Start();
     }
 
     public int PickUnderPointer()
@@ -85,6 +129,7 @@ public sealed class Segments : FrameworkElement
     {
         bool moving = _at.Advance(dt);
         moving |= _selection.Advance(dt);
+        moving |= _hoverAt.Advance(dt) | _hoverOpacity.Advance(dt);
         InvalidateVisual();
         return moving;
     }
@@ -100,6 +145,14 @@ public sealed class Segments : FrameworkElement
 
         double selected = Math.Clamp(_selection.Value, 0, 1);
         dc.DrawRoundedRectangle(Shades.White(TrackOpacity), null, new Rect(0, 0, w, h), Radius, Radius);
+        double hover = Math.Clamp(_hoverOpacity.Value, 0, 1);
+        if (hover > 0 && h > KnobInset * 2 && cell > 2)
+        {
+            double at = Math.Clamp(_hoverAt.Value, 0, _labels.Length - 1);
+            dc.DrawRoundedRectangle(Shades.White(.12 * hover), null,
+                new Rect(KnobInset + cell * at + 1, KnobInset, cell - 2, h - KnobInset * 2), SelectionRadius, SelectionRadius);
+        }
+
         if (selected > 0)
         {
             double opacity = SelectionOpacity * selected;
@@ -108,6 +161,7 @@ public sealed class Segments : FrameworkElement
                 new Rect(cx - knobWidth / 2, (h - knobHeight) / 2, knobWidth, knobHeight), SelectionRadius, SelectionRadius);
         }
 
+        if (!ShowLabels || cell<=2) return;
         for (int i = 0; i < _labels.Length; i++)
         {
             double near = (1 - Math.Clamp(Math.Abs(_at.Value - i), 0, 1)) * selected;
@@ -115,11 +169,21 @@ public sealed class Segments : FrameworkElement
             Brush fill = i == _picked && SelectionColor is { } accent
                 ? _accentShades.Of(accent, opacity) : Shades.White(opacity);
             FormattedText label = Format(_labels[i], fill);
-            dc.DrawText(label, new Point(KnobInset + cell * (i + 0.5) - label.Width / 2, (h - label.Height) / 2));
+            label.MaxTextWidth=Math.Max(1,cell-4);
+            label.MaxLineCount=1;
+            label.Trimming=TextTrimming.CharacterEllipsis;
+            double center=KnobInset+cell*(i+0.5);
+            // WPF right-aligns an RTL line within MaxTextWidth. Account for the unused
+            // line width while keeping the cell's physical order and hit target unchanged.
+            double start=_labelDirection==FlowDirection.RightToLeft
+                ? center-label.MaxTextWidth+label.Width/2 : center-label.Width/2;
+            dc.PushClip(new RectangleGeometry(new Rect(KnobInset+cell*i,0,cell,h)));
+            dc.DrawText(label,new Point(start,(h-label.Height)/2));
+            dc.Pop();
         }
     }
 
-    FormattedText Format(string text, Brush fill) => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+    FormattedText Format(string text, Brush fill) => new(text, _labelCulture??CultureInfo.CurrentUICulture, _labelDirection,
         new Typeface((FontFamily)GetValue(TextElement.FontFamilyProperty), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal),
         FontSize, fill, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 }

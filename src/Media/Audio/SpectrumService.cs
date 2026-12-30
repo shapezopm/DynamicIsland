@@ -11,7 +11,7 @@ sealed class SpectrumService
     const int TagOffset = 0, ChannelsOffset = 2, RateOffset = 4, BitsOffset = 14, SubFormatOffset = 24;
     const float PcmFullScale = 32768f;
     const long BufferDuration = 2_000_000;
-    const int PollMs = 8, SilenceMs = 80, LingerMs = 3000, RetryMs = 2000, DeviceCheckMs = 2000, DrainRetryMs = 200;
+    const int PollMs = 8, WarmPollMs = 40, SilenceMs = 80, LingerMs = 3000, RetryMs = 2000, DeviceCheckMs = 2000, DrainRetryMs = 200;
 
     readonly object _lock = new();
     readonly float[] _bands = new float[Bands];
@@ -39,13 +39,17 @@ sealed class SpectrumService
         {
             if (_active == value) return;
             _active = value;
-            if (!value) return;
+            if (!value)
+            {
+                lock (_lock) Array.Clear(_bands);
+                return;
+            }
             if (_thread == null)
             {
                 _thread = new Thread(CaptureLoop) { IsBackground = true, Name = "Spectrum", Priority = ThreadPriority.BelowNormal };
                 _thread.Start();
             }
-            _wake.Set();
+            else _wake.Set();
         }
     }
 
@@ -63,7 +67,7 @@ sealed class SpectrumService
         {
             long now = Environment.TickCount64;
             if (_active) lastActive = now;
-            else if (now - lastActive > LingerMs)
+            else if (_capture == null || now - lastActive >= LingerMs)
             {
                 Close();
                 _wake.WaitOne();
@@ -83,7 +87,7 @@ sealed class SpectrumService
                     }
                     lastCheck = now;
                 }
-                else if (now - lastCheck > DeviceCheckMs)
+                else if (_active && now - lastCheck > DeviceCheckMs)
                 {
                     lastCheck = now;
                     if (AudioEndpoint.DefaultId() != _deviceId)
@@ -99,7 +103,9 @@ sealed class SpectrumService
                     Thread.Sleep(DrainRetryMs);
                     continue;
                 }
-                Analyze();
+                // Keep the short device lease and rolling samples warm for immediate
+                // resume. A hidden EQ has no consumer for an FFT or published bands.
+                if (_active) Analyze();
             }
             catch (Exception ex)
             {
@@ -109,7 +115,10 @@ sealed class SpectrumService
                 Thread.Sleep(RetryMs);
                 continue;
             }
-            Thread.Sleep(PollMs);
+            if (_active) Thread.Sleep(PollMs);
+            // Drain well within the 200-ms WASAPI buffer. Reactivation signals
+            // the event, so it does not have to wait for the lower warm cadence.
+            else _wake.WaitOne(WarmPollMs);
         }
     }
 
@@ -165,6 +174,12 @@ sealed class SpectrumService
         _capture = null;
         _client = null;
         _analyzer = null;
+        _deviceId = null;
+        _samples = [];
+        _pcm = [];
+        _mono = [];
+        _hasNewData = false;
+        _lastDataAt = 0;
         lock (_lock) Array.Clear(_bands);
     }
 
@@ -230,6 +245,10 @@ sealed class SpectrumService
         _hasNewData = false;
 
         _analyzer!.Analyze(_scratch);
-        lock (_lock) Array.Copy(_scratch, _bands, Bands);
+        lock (_lock)
+        {
+            // The UI may hide the EQ while the worker is inside the FFT.
+            if (_active) Array.Copy(_scratch, _bands, Bands);
+        }
     }
 }

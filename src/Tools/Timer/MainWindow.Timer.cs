@@ -49,7 +49,7 @@ public partial class MainWindow
     {
 
         _countdown.Start(total);
-        BigTimerLabel.Text = "Таймер · " + DescribeDuration(total);
+        BigTimerLabel.Text = IslandLocale.T("xaml.timer", "Таймер") + " · " + DescribeDuration(total);
         _panel = Panel.None;
         SyncTimer();
         UpdateView();
@@ -68,9 +68,9 @@ public partial class MainWindow
     static string DescribeDuration(TimeSpan t)
     {
         int minutes = (int)t.TotalMinutes;
-        if (minutes == 0) return t.Seconds + " с";
-        if (t.Seconds == 0) return minutes + " мин";
-        return $"{minutes} мин {t.Seconds} с";
+        if (minutes == 0) return TimeUnit("second", t.Seconds);
+        if (t.Seconds == 0) return TimeUnit("minute", minutes);
+        return TimeUnit("minute", minutes) + " " + TimeUnit("second", t.Seconds);
     }
 
     void SyncTimer()
@@ -144,7 +144,7 @@ public partial class MainWindow
         _ringing = true;
         _alarm.Ring();
 
-        Notify(Glyph.Bell, _orange, "Таймер", "Время вышло · " + total, RingNoticeSeconds, true);
+        Notify(Glyph.Bell, _orange, IslandLocale.T("xaml.timer", "Таймер"), IslandLocale.T("time.finished", "Время вышло") + " · " + total, RingNoticeSeconds, true);
         NoticeTurn.CenterY = BellPivotY;
         NoticeTurn.BeginAnimation(RotateTransform.AngleProperty, Rounds(Sway(TimeSpan.Zero, RingSwingTime, 24, -22, 17, -13, 8, -4, 0)));
         RootMove.BeginAnimation(TranslateTransform.XProperty, Rounds(Sway(TimeSpan.Zero, RingSwingTime * 0.7, -3.5, 3.5, -3, 3, -2, 1.5, -1, 0)));
@@ -186,7 +186,7 @@ public partial class MainWindow
         int previous = _shownTimerPreset;
         if (selected == previous) return;
         _shownTimerPreset = selected;
-        SetClockChoiceButtons(TimerPresetRow, selected, "Выбран");
+        SetClockChoiceButtons(TimerPresetRow, selected, IslandLocale.T("tool.selected", "Выбран"));
         PositionClockChoice(TimerPresetRow, TimerPresetIndicator, TimerPresetMove, selected, animate && previous >= 0);
 
         double from = TimerPresetIndicator.Opacity, to = selected >= 0 ? 1 : 0;
@@ -210,7 +210,7 @@ public partial class MainWindow
         {
             var preset = (Button)TimerPresetRow.Children[i];
             preset.Content = _presets[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
-            AutomationProperties.SetName(preset, _presets[i] + " мин");
+            AutomationProperties.SetName(preset, TimeUnit("minute", _presets[i]));
         }
         TimerMinutesWheel.StepRequested += delta => ChangeSetup(-delta);
         TimerSecondsWheel.StepRequested += delta => ChangeSetup(-delta);

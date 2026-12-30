@@ -83,7 +83,7 @@ public partial class MainWindow
     void AddTile(Shelf.Item item)
     {
         var tile = new ShelfTile(item) { Margin = new Thickness(0, 0, TileGap, 0) };
-        tile.ToolTip = $"{tile.ToolTip}\nCtrl + клик — взять без удержания\nКлик — положить · Esc или ПКМ — отменить";
+        tile.RefreshLocale();
         tile.MouseLeftButtonDown += Tile_MouseLeftButtonDown;
         tile.MouseMove += Tile_MouseMove;
         tile.MouseLeftButtonUp += Tile_MouseLeftButtonUp;
@@ -122,7 +122,7 @@ public partial class MainWindow
     void SyncShelfHint()
     {
         bool empty = _shelf.Items.Count == 0;
-        ShelfHintText.Text = _dragOver ? "Отпустите, чтобы положить" : "Перетащите сюда файлы";
+        ShelfHintText.Text = _dragOver ? IslandLocale.T("system.drop","Отпустите, чтобы положить") : IslandLocale.T("system.dragFiles","Перетащите сюда файлы");
         ShelfHintMore.Opacity = _dragOver ? 0 : 1;
         ShelfHint.IsHitTestVisible = empty && !_dragOver;
         ShelfHint.BeginAnimation(OpacityProperty, new DoubleAnimation(empty ? 1 : 0, Ms(200)));
@@ -134,7 +134,7 @@ public partial class MainWindow
 
     void ShelfAdd_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Положить на полку", Multiselect = true };
+        var dialog = new OpenFileDialog { Title = IslandLocale.T("system.toShelf","Положить на полку"), Multiselect = true };
         bool picked;
         _pickingFiles = true;
         try { picked = dialog.ShowDialog(this) == true; }
@@ -190,7 +190,7 @@ public partial class MainWindow
         if (!_confirmClear) return;
         _clearReset?.Cancel();
         _confirmClear = false;
-        ShelfClearLabel.Text = "Очистить";
+        ShelfClearLabel.Text = IslandLocale.T("system.clear","Очистить");
         ShelfClearLabel.Foreground = _dim;
     }
 
@@ -203,7 +203,7 @@ public partial class MainWindow
             return;
         }
         _confirmClear = true;
-        ShelfClearLabel.Text = "Точно?";
+        ShelfClearLabel.Text = IslandLocale.T("system.sure","Точно?");
         ShelfClearLabel.Foreground = _red;
         (_clearReset ??= new DelayedAction(CancelClear)).Start(TimeSpan.FromSeconds(3));
     }

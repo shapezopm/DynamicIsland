@@ -34,7 +34,7 @@ public partial class MainWindow
         {
             if (Clipboard.GetImage() is not { } image)
             {
-                Notify(Glyph.Qr, _dim, "В буфере нет картинки", "Скопируйте изображение с QR-кодом", force: true);
+                Notify(Glyph.Qr, _dim, IslandLocale.T("qr.noImage", "В буфере нет картинки"), IslandLocale.T("qr.copyImage", "Скопируйте изображение с QR-кодом"), force: true);
                 return;
             }
             int width = image.PixelWidth, height = image.PixelHeight;
@@ -42,13 +42,13 @@ public partial class MainWindow
             new FormatConvertedBitmap(image,PixelFormats.Bgr32,null,0).CopyPixels(pixels,width*4,0);
             string? found = await Task.Run(() => QrReader.DecodePixels(pixels,width,height));
             if (string.IsNullOrWhiteSpace(found))
-                Notify(Glyph.Qr, _dim, "QR-код не найден", "Попробуйте выделить код на экране", force: true);
+                Notify(Glyph.Qr, _dim, IslandLocale.T("qr.notFound", "QR-код не найден"), IslandLocale.T("qr.select", "Попробуйте выделить код на экране"), force: true);
             else ShowQr(found, false);
         }
         catch (Exception ex)
         {
             App.Log(ex);
-            Notify(Glyph.Qr, _dim, "Не удалось прочитать картинку", "Попробуйте меньший фрагмент", force: true);
+            Notify(Glyph.Qr, _dim, IslandLocale.T("qr.imageError", "Не удалось прочитать картинку"), IslandLocale.T("qr.crop", "Попробуйте меньший фрагмент"), force: true);
         }
         finally { _readingQr = false; }
     }
@@ -122,7 +122,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is WriterException or ArgumentException)
         {
-            ShowQrInputError("Сократите текст, чтобы он поместился в QR-код");
+            ShowQrInputError(IslandLocale.T("qr.shorter", "Сократите текст, чтобы он поместился в QR-код"));
         }
     }
 
@@ -198,7 +198,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             App.Log(ex);
-            Notify(Glyph.Qr, _dim, "Не удалось считать экран", "Попробуйте выделить область", force: true);
+            Notify(Glyph.Qr, _dim, IslandLocale.T("qr.screenError", "Не удалось считать экран"), IslandLocale.T("qr.select", "Попробуйте выделить область"), force: true);
         }
         finally
         {
@@ -212,7 +212,7 @@ public partial class MainWindow
     {
         var picker = new AreaPicker(QrReader.Desktop);
         _pickingArea = true;
-        Notify(Glyph.Qr, Brushes.White, "Обведите QR-код", "Esc или правая кнопка — отмена", PickerHintSeconds, true);
+        Notify(Glyph.Qr, Brushes.White, IslandLocale.T("qr.select", "Обведите QR-код"), IslandLocale.T("qr.cancelGesture", "Esc или правая кнопка — отмена"), PickerHintSeconds, true);
         try
         {
             picker.ShowDialog();
@@ -231,7 +231,7 @@ public partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(found))
         {
-            Notify(Glyph.Qr, _dim, "QR-код не найден", inArea ? "В выбранной области его не видно" : "На экране его не видно", force: true);
+            Notify(Glyph.Qr, _dim, IslandLocale.T("qr.notFound", "QR-код не найден"), inArea ? IslandLocale.T("qr.inArea", "В выбранной области его не видно") : IslandLocale.T("qr.onScreen", "На экране его не видно"), force: true);
             return;
         }
 
@@ -239,8 +239,8 @@ public partial class MainWindow
         bool link = Uri.TryCreate(text, UriKind.Absolute, out Uri? address)
             && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps);
         bool copied = Copy(text);
-        string title = copied ? "Текст скопирован" : "QR-код";
-        if (link) title = (copied ? "Скопировано · " : "Открыть · ") + address!.IdnHost;
+        string title = copied ? IslandLocale.T("tool.copied", "Текст скопирован") : IslandLocale.T("xaml.qrCode", "QR-код");
+        if (link) title = (copied ? IslandLocale.T("tool.copied", "Скопировано") : IslandLocale.T("tool.open", "Открыть")) + " · " + address!.IdnHost;
         Notify(Glyph.Qr, Brushes.White, title, text.ReplaceLineEndings(" "), QrNoticeSeconds, true, open: link ? () => OpenLink(address!) : null);
     }
 

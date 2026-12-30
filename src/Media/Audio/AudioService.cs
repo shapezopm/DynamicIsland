@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace DynamicIsland;
 
-sealed class AudioService : IDisposable
+sealed partial class AudioService : IDisposable
 {
     const uint HeadphonesFormFactor = 3, HeadsetFormFactor = 5;
     const int SessionExpired = 2;
@@ -110,7 +110,7 @@ sealed class AudioService : IDisposable
         {
             if (seen.Contains(id) || volume.GetMasterVolume(out float value) != 0 || volume.GetMute(out bool mute) != 0) return;
             seen.Add(id);
-            string name = "Системные звуки";
+            string name = IslandLocale.T("media.systemSounds", "Системные звуки");
             if (id != 0)
             {
                 try
@@ -157,7 +157,7 @@ sealed class AudioService : IDisposable
         catch (COMException ex) { App.Log(ex); }
     }
 
-    static IEnumerable<object> Sessions()
+    static IEnumerable<object> Sessions(HashSet<object>? retained = null)
     {
         IAudioSessionManager2? mixer = Mixer();
         if (mixer == null) yield break;
@@ -175,7 +175,7 @@ sealed class AudioService : IDisposable
                 }
                 finally
                 {
-                    Marshal.ReleaseComObject(session);
+                    if (retained?.Contains(session) != true) Marshal.ReleaseComObject(session);
                 }
             }
         }
@@ -257,7 +257,11 @@ sealed class AudioService : IDisposable
         }
     }
 
-    public void Dispose() => ReleaseDevice();
+    public void Dispose()
+    {
+        RestoreSessions();
+        ReleaseDevice();
+    }
 
     void ReleaseDevice()
     {

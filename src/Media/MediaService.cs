@@ -12,9 +12,9 @@ using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPl
 
 namespace DynamicIsland;
 
-sealed class MediaService
+sealed partial class MediaService
 {
-    const string Untitled = "Без названия";
+    static string Untitled => IslandLocale.T("media.untitled", "Без названия");
     const string BarSeparator = " – ";
     const int FirstProgressEstimatePercent = 3, RefineProgressEstimatePercent = 10;
     const int PollPlayingMs = 250, PollPausedMs = 1000;
@@ -93,6 +93,7 @@ sealed class MediaService
     public Color Accent => Palette[0];
     public bool IsPlaying { get; private set; }
     public double PlaybackRate => _clock.Rate;
+    internal bool HasAdvancingPosition => IsPlaying && _clock.HasPosition && !_clock.Stalled;
     // Firefox keeps a paused, zero-length "YouTube" page session after its video closes.
     // Do not infer inactivity from loudness, or hide real paused/untimed media.
     internal bool IsEmptyYouTubePage => IsEmptyYouTubePageFor(SourceApp.Name(Source));
@@ -128,7 +129,7 @@ sealed class MediaService
         get
         {
             TimeSpan position = RunningPosition;
-            if (position < TimeSpan.Zero || (_noTimeline && !_barFound)) return TimeSpan.Zero;
+            if (position < TimeSpan.Zero || (_noTimeline && !_barFound && !_browserPosition)) return TimeSpan.Zero;
             return _sourceDuration.IsKnown && position > _sourceDuration.Value ? _sourceDuration.Value : position;
         }
     }
@@ -309,6 +310,7 @@ sealed class MediaService
         {
             // A renewed SMTC session invalidates its pending reads without replacing the visible track.
             _sessionGeneration++;
+            ClearBrowserBuffer(resetIdentity: true);
             _refreshVersion++;
             _seekVersion++;
             _coverFallbackKey = "";
@@ -327,6 +329,8 @@ sealed class MediaService
 
     internal void ResetSessionState()
     {
+        CancelCoverSearch();
+        _rustifyFooterCover = null;
         _sessionGeneration++;
         _trackGeneration++;
         _refreshVersion++;
@@ -355,6 +359,7 @@ sealed class MediaService
 
     void ResetTrackTiming()
     {
+        ClearBrowserBuffer(resetIdentity: true);
         ForgetBar();
         _seekVersion++;
         _clock.Reset();
@@ -535,6 +540,9 @@ sealed class MediaService
         App.Log($"media meta: title='{title}' artist='{artist}' album='{album}' status={_status} timeline={_noTimeline}");
     }
 
+    internal static string SessionArtist(string? artist, string? albumArtist) =>
+        string.IsNullOrWhiteSpace(artist) ? albumArtist?.Trim() ?? "" : artist;
+
     async Task RefreshCoreAsync(bool refreshCover)
     {
         Session? session = _session;
@@ -557,7 +565,7 @@ sealed class MediaService
             if (version != _refreshVersion) return;
 
             string title = properties.Title ?? "";
-            string artist = properties.Artist ?? "", album = properties.AlbumTitle ?? "";
+            string artist = SessionArtist(properties.Artist, properties.AlbumArtist), album = properties.AlbumTitle ?? "";
             LogMeta(title, artist, album);
             await ApplyTrackPropertiesAsync(title, artist, album, version, refreshCover,
                 key => LoadSessionCoverAsync(properties.Thumbnail, title, artist, key));
@@ -585,10 +593,11 @@ sealed class MediaService
         if (newTrack)
         {
             UpdateTrackMetadata(title, artist, album);
+            CancelCoverSearch();
             (_coverKey, _coverFallbackKey, _coverAttempts, _coverFailure) = (key, "", 0, "");
             if (publishedWhileLoading)
             {
-                (Art, Palette, _thumbnailHash) = (null, CoverPalette.Plain, null);
+                SetCover((null, CoverPalette.Plain, null));
                 StartCoverRetry(title, artist, album, key);
                 PublishTrackProperties();
             }
@@ -599,13 +608,17 @@ sealed class MediaService
             (ImageSource? art, Color[] palette, byte[]? hash) = pendingCover is null
                 ? (null, CoverPalette.Plain, null) : await pendingCover;
             if (version != _refreshVersion) return;
-            if (publishedWhileLoading ? Art is null && art is not null : art is not null || newTrack)
-                (Art, Palette, _thumbnailHash) = (art, palette, hash);
+            // A retry/catalogue may publish provisional art while the original thumbnail is still loading.
+            // Prefer a verified original over that placeholder, but never overwrite an already accepted original.
+            if (publishedWhileLoading ? art is not null && (Art is null || (_thumbnailHash is null && hash is not null))
+                                      : art is not null || newTrack)
+                SetCover((art, palette, hash));
             if (art is null) _coverAttempts++;
         }
         if (newTrack && !publishedWhileLoading && Art is null)
             StartCoverRetry(title, artist, album, key);
-        if (Art is null && _coverAttempts >= CoverFallbackAfter && Settings.Lyrics && title.Length > 0
+        if (Art is null && _coverAttempts >= CoverFallbackAfter && title.Length > 0
+            && SourceApp.DesktopMusicService(Source) != "Rustify"
             && !HasMatchedFilmPage(key))
             _ = LoadFallbackCoverAsync(title, artist, key, _sessionGeneration, _trackGeneration);
         PublishTrackProperties();
@@ -613,12 +626,18 @@ sealed class MediaService
 
     void StartCoverRetry(string title, string artist, string album, string key)
     {
-        if (_session is { } session && title.Length > 0)
-            _ = RetryCoverAsync(session, (title, artist, album), key, _sessionGeneration, _trackGeneration);
+        if (_session is not { } session || title.Length == 0) return;
+        var snapshot = Snapshot;
+        bool rustify = SourceApp.DesktopMusicService(snapshot.SourceApp) == "Rustify";
+        if (rustify)
+            _ = ResolveRustifyArtworkAsync(snapshot, key,
+                token => Task.Run(() => SourceApp.ReadRustifyArtwork(snapshot, token), token),
+                () => _ = LoadFallbackCoverAsync(title, artist, key, snapshot.SessionGeneration, snapshot.TrackGeneration));
+        _ = RetryCoverAsync(session, (title, artist, album), key, _sessionGeneration, _trackGeneration, rustify);
     }
 
     async Task RetryCoverAsync(Session session, (string Title, string Artist, string Album) track, string key,
-        long sessionGeneration, long trackGeneration)
+        long sessionGeneration, long trackGeneration, bool rustify)
     {
         CancellationToken token = _watchCts.Token;
         bool trySpotifyCover = SourceApp.DesktopMusicService(session.SourceAppUserModelId) == "Spotify";
@@ -633,7 +652,7 @@ sealed class MediaService
                 {
                     var properties = await session.TryGetMediaPropertiesAsync().AsTask(token).WaitAsync(CoverRetryTimeout, token);
                     if (!StillMissing()) return;
-                    if ((properties.Title ?? "", properties.Artist ?? "", properties.AlbumTitle ?? "") != track) continue;
+                    if ((properties.Title ?? "", SessionArtist(properties.Artist, properties.AlbumArtist), properties.AlbumTitle ?? "") != track) continue;
 
                     var cover = await LoadSessionCoverAsync(properties.Thumbnail, track.Title, track.Artist, key)
                         .WaitAsync(CoverRetryTimeout, token);
@@ -650,11 +669,11 @@ sealed class MediaService
                         }, token).WaitAsync(CoverRetryTimeout, token);
                         if (!StillMissing()) return;
                         cover = artwork;
-                        if (cover.Art is not null) App.Log("Cover recovered from the Spotify player footer.");
+                        if (cover.Art is not null) App.Log("Cover recovered from the desktop player footer.");
                     }
                     if (cover.Art is null) continue;
 
-                    (Art, Palette, _thumbnailHash) = cover;
+                    SetCover(cover);
                     Changed?.Invoke();
                     return;
                 }
@@ -663,9 +682,15 @@ sealed class MediaService
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { LogCoverFailure(key, ex); }
+        finally
+        {
+            if (!rustify && StillMissing() && key==_coverKey && !HasMatchedFilmPage(key) && !IsEmptyYouTubePage)
+                _=LoadFallbackCoverAsync(track.Title,track.Artist,key,sessionGeneration,trackGeneration);
+        }
 
         bool StillMissing() => !token.IsCancellationRequested && sessionGeneration == _sessionGeneration
-            && trackGeneration == _trackGeneration && Art is null;
+            && trackGeneration == _trackGeneration && key == _coverKey
+            && (Art is null || (rustify && _thumbnailHash is null));
     }
 
     void PublishTrackProperties()
@@ -731,29 +756,115 @@ sealed class MediaService
         App.Log(new InvalidOperationException("Cover thumbnail failed for \"" + key.Replace('\n', '|') + "\".", ex));
     }
 
+    CancellationTokenSource? _artSearch;
     async Task LoadFallbackCoverAsync(string title, string artist, string key, long sessionGeneration, long trackGeneration)
     {
-        if (key == _coverFallbackKey) return;
+        if (key == _coverFallbackKey || string.IsNullOrWhiteSpace(artist) || string.IsNullOrWhiteSpace(title)
+            || IsEmptyYouTubePage) return;
+        _artSearch?.Cancel();
+        using var search=CancellationTokenSource.CreateLinkedTokenSource(_watchCts.Token);
+        _artSearch=search;
         _coverFallbackKey = key;
         try
         {
-            using MemoryStream? image = await CoverFallback.FindAsync(title, artist);
+            using MemoryStream? image = await CoverFallback.FindAsync(title, artist,search.Token,Duration.TotalSeconds);
             if (image is null || !StillCurrent()) return;
             (ImageSource art, Color[] palette) = await Task.Run(() => CoverPalette.Decode(image));
             // Back on the UI thread; the track may have changed while the picture was downloading.
             if (!StillCurrent()) return;
-            Art = art;
-            Palette = palette;
+            (Art, Palette, _thumbnailHash) = (art, palette, null);
+            _catalogueCover = true;
+            App.Log("Cover recovered from music catalogue.");
             Changed?.Invoke();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException
             or NotSupportedException or FileFormatException)
         {
             App.Log(ex);
         }
 
-        bool StillCurrent() => sessionGeneration == _sessionGeneration && trackGeneration == _trackGeneration
+        finally { if(_artSearch==search) _artSearch=null; }
+
+        bool StillCurrent() => !search.IsCancellationRequested && sessionGeneration == _sessionGeneration && trackGeneration == _trackGeneration
             && key == _coverKey && Art is null && !IsEmptyYouTubePage;
+    }
+
+    // The browser signal is only a short-lived overlay for the selected Windows media session.
+    (Guid Id, int Tab, int Frame, string Token)? _bufferOwner;
+    long _bufferAt, _browserNotBefore, _browserLastSignal;
+    bool _browserPosition, _browserPaused;
+    internal bool Buffering => _bufferOwner != null && !_browserPaused;
+
+    void ClearBrowserBuffer(bool resetIdentity = false)
+    {
+        _bufferOwner = null;
+        _browserPaused = false;
+        if (!resetIdentity) return;
+        _browserPosition = false;
+        _browserLastSignal = 0;
+        _browserNotBefore = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    }
+
+    internal static bool MatchesBrowserBuffer(BrowserLikes.BufferSignal sample, string title, string artist,
+        double length, double current, bool hasPosition, bool alreadyOwned)
+    {
+        if (!double.IsFinite(sample.Position) || sample.Position is < 0 or > 604800 ||
+            !double.IsFinite(sample.Duration) || sample.Duration < 0 ||
+            (sample.Duration > 0 && sample.Position > sample.Duration + 1)) return false;
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(sample.Title) ||
+            !string.Equals(title.Trim(), sample.Title.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrWhiteSpace(artist) && !string.IsNullOrWhiteSpace(sample.Artist) &&
+            !string.Equals(artist.Trim(), sample.Artist.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (length > 0 && sample.Duration > 0 && Math.Abs(sample.Duration - length) > 3) return false;
+        // Don't acquire from a same-name tab at a completely different point in playback.
+        return alreadyOwned || !hasPosition || Math.Abs(sample.Position - current) <= 8;
+    }
+
+    internal void BrowserBuffer(Guid id, BrowserLikes.BufferSignal? sample)
+    {
+        if (sample == null)
+        {
+            if (_bufferOwner?.Id != id) return;
+            ClearBrowserBuffer();
+            PublishTrackProperties();
+            return;
+        }
+        if (sample.Token is not { Length: > 0 and <= 48 } || sample.Tab < 0 || sample.Frame < 0) return;
+        var owner = (id, sample.Tab, sample.Frame, sample.Token);
+        bool owns = _bufferOwner == owner;
+        if (sample.State == "release")
+        {
+            if (!owns) return;
+            ClearBrowserBuffer();
+            PublishTrackProperties();
+            return;
+        }
+
+        string source = Source;
+        if (_session == null || !SourceApp.IsBrowserSource(source) ||
+            sample.State is not ("playing" or "waiting" or "paused") || (_bufferOwner != null && !owns)) return;
+        string browser = SourceApp.Name(source).Trim().ToLowerInvariant();
+        bool gecko = browser is "zen" or "zen browser" or "firefox" or "mozilla firefox" or "librewolf" or "waterfox"
+            || source.EndsWith("zen.exe", StringComparison.OrdinalIgnoreCase)
+            || source.EndsWith("firefox.exe", StringComparison.OrdinalIgnoreCase)
+            || source.EndsWith("librewolf.exe", StringComparison.OrdinalIgnoreCase)
+            || source.EndsWith("waterfox.exe", StringComparison.OrdinalIgnoreCase);
+        if (sample.Engine != (gecko ? "gecko" : "chromium")) return;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (sample.ObservedAt < Math.Max(_browserNotBefore, now - 12000) || sample.ObservedAt <= _browserLastSignal
+            || sample.ObservedAt > now + 2000) return;
+        if (!owns && (sample.State != "waiting" || !IsLive)) return;
+        if (!MatchesBrowserBuffer(sample, Title, Artist, _sourceDuration.IsKnown ? _sourceDuration.Value.TotalSeconds : 0,
+            RunningPosition.TotalSeconds, _clock.HasPosition, owns)) return;
+
+        _browserLastSignal = sample.ObservedAt;
+        _browserPosition = true;
+        _browserPaused = sample.State == "paused";
+        _bufferOwner = sample.State == "playing" ? null : owner;
+        _bufferAt = Environment.TickCount64;
+        ApplyPlayback(sample.State == "playing", _clock.Rate);
+        _clock.ConfirmSeek(TimeSpan.FromSeconds(sample.Position));
+        Changed?.Invoke();
     }
 
     bool ReadPlayback()
@@ -763,7 +874,9 @@ sealed class MediaService
         {
             var info = _session.GetPlaybackInfo();
             Status status = info.PlaybackStatus;
-            bool playing = status == Status.Playing;
+            if (_bufferOwner != null && (Environment.TickCount64 - _bufferAt > (_browserPaused ? 3000 : 30000) ||
+                status is Status.Stopped or Status.Closed)) ClearBrowserBuffer();
+            bool playing = _bufferOwner == null && status == Status.Playing;
             double rate = PlaybackClock.ValidRate(info.PlaybackRate ?? 1);
             bool changed = ApplyPlayback(playing, rate) || status != _status;
             if (status != _status)
@@ -802,6 +915,7 @@ sealed class MediaService
 
     bool ReadTimeline()
     {
+        if (_bufferOwner != null) return false;
         if (_session == null) return false;
         try
         {

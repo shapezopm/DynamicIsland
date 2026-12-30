@@ -11,6 +11,7 @@ public sealed class KaraokeLyric : FrameworkElement
     readonly bool _karaoke;
     double FontSize => _karaoke ? 19 : 14;
     internal const double KaraokeLineHeight = 24;
+    internal const double ActiveUnsungOpacity = 0.64;
     double LineHeight => _karaoke ? KaraokeLineHeight : 18;
     int MaxLines => _karaoke ? int.MaxValue : 2;
     const double RowEdgeSlack = 0.5;
@@ -34,6 +35,7 @@ public sealed class KaraokeLyric : FrameworkElement
         new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((KaraokeLyric)d).UpdateFill()));
 
     readonly string _words;
+    Color _sungColor;
     readonly bool _wordless;
     readonly SolidColorBrush[] _dots = [];
     readonly ScaleTransform _breath = new(1, 1);
@@ -47,9 +49,10 @@ public sealed class KaraokeLyric : FrameworkElement
     bool _partMoving, _partPrepared;
     Typeface Face => new((FontFamily)GetValue(TextElement.FontFamilyProperty), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-    public KaraokeLyric(string words, bool karaoke = false)
+    public KaraokeLyric(string words, bool karaoke = false, Brush? textBrush = null)
     {
         _karaoke = karaoke;
+        _sungColor = (textBrush as SolidColorBrush)?.Color ?? Colors.White;
         _words = words;
         _wordless = karaoke ? string.IsNullOrWhiteSpace(words) : IsWordless(words);
         if (_wordless) _dots = Enumerable.Range(0, DotCount).Select(_ => new SolidColorBrush(Colors.White)).ToArray();
@@ -69,8 +72,8 @@ public sealed class KaraokeLyric : FrameworkElement
         set => SetValue(UnsungProperty, value);
     }
 
-    static FormattedText Format(string words, Typeface face, double width, double pixelsPerDip, bool karaoke) =>
-        new(words, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, karaoke ? 19 : 14, Brushes.White, pixelsPerDip)
+    static FormattedText Format(string words, Typeface face, double width, double pixelsPerDip, bool karaoke, Brush? textBrush = null) =>
+        new(words, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, karaoke ? 19 : 14, textBrush ?? Brushes.White, pixelsPerDip)
         {
             MaxTextWidth = Math.Max(width, 1),
             MaxLineCount = karaoke ? int.MaxValue : 2,
@@ -181,7 +184,14 @@ public sealed class KaraokeLyric : FrameworkElement
         }
 
         _sweep ??= new LyricSweep(_text, _rowCount, _karaoke);
-        _sweep.Update(Progress, Unsung);
+        _sweep.Update(Progress, Unsung, _karaoke ? _sungColor : null);
+    }
+
+    internal void SetSungColor(Color color)
+    {
+        if (_sungColor == color) return;
+        _sungColor = color;
+        if (_sweep != null) UpdateFill();
     }
 
     void UpdateDots()
@@ -217,6 +227,7 @@ public sealed class KaraokeLyric : FrameworkElement
     {
         if (_sweep is null)
         {
+            if (_karaoke) text.SetForegroundBrush(Brushes.White);
             DrawRow(dc, text, null);
             return;
         }
@@ -225,9 +236,18 @@ public sealed class KaraokeLyric : FrameworkElement
         for (int i = 0; i < _sweep.Masks.Length; i++)
         {
             dc.PushClip(new RectangleGeometry(new Rect(0, i * LineHeight - slack, ActualWidth, LineHeight + 2 * slack)));
-            dc.PushOpacityMask(_sweep.Masks[i]);
-            DrawRow(dc, text, i);
-            dc.Pop();
+            if (_karaoke)
+            {
+                // Use the existing moving fill front as ink, not as a tint on the entire phrase.
+                text.SetForegroundBrush(_sweep.Masks[i]);
+                DrawRow(dc, text, i);
+            }
+            else
+            {
+                dc.PushOpacityMask(_sweep.Masks[i]);
+                DrawRow(dc, text, i);
+                dc.Pop();
+            }
             dc.Pop();
         }
     }

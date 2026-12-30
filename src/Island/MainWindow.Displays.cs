@@ -12,10 +12,15 @@ public partial class MainWindow
     internal Func<DisplayInfo[]> ReadDisplays { get; init; } = Native.Displays;
     DisplayInfo[] _displays = [];
     int _primaryIndex;
-    const string Follow = "@active";
+    // Explicit interaction may move the only full host. Enabled displays other
+    // than the host keep compact replicas. No persistent routing choice.
+    string? _hostDisplayId;
+    bool _hostForActivity;
+    int SystemPrimaryIndex => ChooseScreen(_displays);
     DisplayInfo Home => _displays[_primaryIndex];
 
     double ScreenWidth { get; set; } = SystemParameters.PrimaryScreenWidth;
+    double ScreenHeight { get; set; } = SystemParameters.PrimaryScreenHeight;
 
     void DisplaysChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
@@ -29,12 +34,15 @@ public partial class MainWindow
         if (screens.Length == 0) return;
         string? selected = _layoutIndex >= 0 && _view == View.Flex ? _displays[_layoutIndex].Id : null;
         if (selected == null) CloseScreenPicker();
-        var last = _displays.Length > 0 ? Home.Id : "";
         _displays = screens;
-        _primaryIndex = ChooseScreen(screens, Settings.Display, Native.ActiveMonitor(_hwnd), last);
+        Settings.InitializeMonitorVisibility(screens);
+        _primaryIndex=FirstEnabledDisplay();
+        int requested=Array.FindIndex(screens,d=>d.Id==_hostDisplayId);
+        if(requested>=0 && (IslandShown(requested)||_hostForActivity)) _primaryIndex=requested;
+        else { _hostDisplayId=null; _hostForActivity=false; }
         double dpi = Native.ScaleAt(Home.Center);
         ScreenWidth = Home.Bounds.Width / dpi;
-        Native.PlaceAt(_hwnd, Home.IslandCenter(dpi), Home.Bounds.Top, Width, Height, dpi);
+        PlaceDock(Home,dpi);
         RefreshFlex();
         RebuildScreens();
         if (selected != null)
@@ -45,21 +53,25 @@ public partial class MainWindow
         if (IsLoaded && _view != View.Loading) UpdateView();
     }
 
-    internal static int ChooseScreen(DisplayInfo[] screens, string preference, IntPtr active, string last)
+    internal static int ChooseScreen(DisplayInfo[] screens) =>
+        Math.Max(0,Array.FindIndex(screens,d=>d.Primary));
+
+    void OpenOnMonitor(string id,Panel panel)
     {
-        int selected = preference == Follow && active != IntPtr.Zero
-            ? Array.FindIndex(screens, d => d.Handle == active)
-            : Array.FindIndex(screens, d => d.Id == (preference == Follow ? last : preference));
-        return selected >= 0 ? selected : Math.Max(0, Array.FindIndex(screens, d => d.Primary));
+        int n=Array.FindIndex(_displays,d=>d.Id==id);
+        if(n<0) return;
+        _hostDisplayId=id;
+        _hostForActivity=!IslandShown(n);
+        CenterOnScreen();
+        CheckFullscreen();
+        ShowPanel(panel);
     }
 
-    void FollowWindow()
+    void ReturnAfterActivityVisit()
     {
-        if (_movingRole != 0 || Settings.Display != Follow || _displays.Length < 2 || _panel != Panel.None || _hovered ||
-            _bubbleHovered || _grab != Grab.None || EdgeZone.IsMouseOver || EdgeZone.IsMouseCaptured ||
-            _dragOver || _draggingOut || _pickingArea) return;
-        var active = Native.ActiveMonitor(_hwnd);
-        if (active == IntPtr.Zero || active == Home.Handle) return;
+        if(!_hostForActivity) return;
+        _hostForActivity=false;
+        _hostDisplayId=null;
         CenterOnScreen();
         CheckFullscreen();
     }
@@ -70,8 +82,8 @@ public partial class MainWindow
         foreach (RadioButton button in FlexRows.Children.OfType<RadioButton>())
             button.IsChecked = (string)button.Tag == Settings.Mode.ToString();
         if (_displays.Length == 0) return;
-        FlexDisplay.Text = Settings.Display == Follow ? "Активное окно" :
-            Settings.Display == "" ? "Основной" : Home.Id == Settings.Display ? $"Экран {DisplayNumber(_primaryIndex)}" : "Основной · резерв";
+        int shown=Enumerable.Range(0,_displays.Length).Count(IslandShown);
+        SetSettingsValue(FlexDisplay, shown == 1 ? DisplayCaption(FirstEnabledDisplay()) : IslandLocale.F("settings.screenCount", "Экранов: {0}", shown), 100);
         EveryScreen.Set(Settings.Everywhere,FlexView.IsVisible);
         ScreenDrag.Set(Settings.MoveIslands,FlexView.IsVisible);
         AutoHideSwitch.Set(Settings.AutoHide, FlexView.IsVisible);
@@ -92,7 +104,7 @@ public partial class MainWindow
             _notifications.Clear();
             GlassSession.Stop();
         }
-        SyncActivities();
+        RefreshSmartShelf();
         SyncBackdrop();
         SyncGlass(true);
         UpdatePointerLyric();
@@ -108,18 +120,28 @@ public partial class MainWindow
         UpdateTargets();
     }
 
+    bool _monitorPickerOpen;
+
     void SwitchMonitorPage(bool open)
     {
-        SwitchSubpage(open ? ScreenPicker : FlexRows, open ? FlexRows : ScreenPicker, open, () =>
+        if (_monitorPickerOpen == open) return;
+        _monitorPickerOpen = open;
+        UpdateMonitorPageHeight();
+        SwitchMonitorSubpage(open ? ScreenPicker : FlexRows, open ? FlexRows : ScreenPicker, open, () =>
         {
             if (!open)
             {
                 ScreenOptions.Children.Clear();
-                DisplayMap.Children.Clear();
-                FlexView.Height = 444;
-                if (_view == View.Flex) UpdateTargets();
+                ClearDisplayMap();
             }
         });
+    }
+
+    void UpdateMonitorPageHeight()
+    {
+        // Keep 120 DIP for both activity rows while either ruler occupies its reserved slot.
+        FlexView.Height = _monitorPickerOpen ? 488 : 429;
+        if (_view == View.Flex) UpdateTargets();
     }
 
     void CloseScreenPicker()
@@ -129,32 +151,18 @@ public partial class MainWindow
         SwitchMonitorPage(false);
     }
 
-    void ScreenPickerBack_Click(object sender, RoutedEventArgs e) => CloseScreenPicker();
+    void ScreenPickerBack_Click(object sender, RoutedEventArgs e)
+    {
+        CloseScreenPicker();
+    }
     void Monitor_Click(object sender, RoutedEventArgs e) => PickScreen();
 
     void PickScreen()
     {
         if (_displays.Length == 0) return;
-        FlexView.Height = 396;
+        if(!_monitorPickerOpen) _displayDiagramInlineOpen=false;
         EditLayout(_primaryIndex);
-        UpdateTargets();
         SwitchMonitorPage(true);
-    }
-
-    void SystemMonitor_Click(object sender, RoutedEventArgs e) => BindMonitor("");
-    void FollowMonitor_Click(object sender, RoutedEventArgs e) => BindMonitor(Follow);
-    void PinMonitor_Click(object sender, RoutedEventArgs e)
-    {
-        if (_layoutIndex >= 0) BindMonitor(_displays[_layoutIndex].Id);
-    }
-
-    void BindMonitor(string id)
-    {
-        if (Settings.Display == id) return;
-        Settings.Display = id;
-        Settings.SaveDisplay();
-        CenterOnScreen();
-        CheckFullscreen();
     }
 
     readonly DelayedAction _hideAtEdge;
@@ -196,7 +204,9 @@ public partial class MainWindow
 
         if (wasHidden && !_atEdge) SyncEq();
         bool show = _atEdge && !_sentAway && !HiddenByFullscreen;
-        Root.IsHitTestVisible = !_atEdge;
+        bool hidden = HiddenByFullscreen && !_ringing;
+        Root.IsHitTestVisible = !_atEdge && !_sentAway && !hidden;
+        Native.IgnoreFullscreenClicks(_hwnd,hidden);
         if (!show && EdgeZone.IsMouseCaptured) EdgeZone.ReleaseMouseCapture();
         EdgeZone.IsHitTestVisible = show;
         _edgeShown.Target = show ? 1 : 0;
@@ -224,7 +234,7 @@ public partial class MainWindow
     void Edge_Move(object sender, MouseEventArgs e)
     {
         if (!EdgeZone.IsMouseCaptured) return;
-        Vector movement = e.GetPosition(this) - _edgeStart;
+        Vector movement = DockOrientation.ToLocal(e.GetPosition(this) - _edgeStart,_dockSide,false);
         _edgeDragged |= movement.Length >= DragThreshold;
         double down = Math.Max(0, movement.Y);
         _edgePull.Snap(down <= EdgeOpenDistance ? down : EdgeOpenDistance + RubberBand(down - EdgeOpenDistance, MaxPull));
@@ -240,7 +250,7 @@ public partial class MainWindow
     void Edge_Up(object sender, MouseButtonEventArgs e)
     {
         if (!EdgeZone.IsMouseCaptured) return;
-        Vector movement = e.GetPosition(this) - _edgeStart;
+        Vector movement = DockOrientation.ToLocal(e.GetPosition(this) - _edgeStart,_dockSide,false);
         EdgeZone.ReleaseMouseCapture();
         FinishEdgePull(movement, _edgeDragged);
     }

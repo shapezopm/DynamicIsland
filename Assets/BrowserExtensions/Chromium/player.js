@@ -131,3 +131,63 @@ function startIslandMediaHandoff(publish) {
     pausePlayers();
   };
 }
+
+// Report playback transitions, not every timeupdate. Retry only while actually blocked.
+(() => {
+  if (globalThis.__islandBufferSignals) return;
+  globalThis.__islandBufferSignals = true;
+  const runtime = (globalThis.browser ?? globalThis.chrome)?.runtime;
+  if (!runtime) return;
+  let active, token, retry, phase, position = 0, lastAt = 0;
+  let serial = 0;
+  const documentToken = Math.random().toString(36).slice(2);
+  function report(media, state) {
+    clearTimeout(retry);
+    phase = state;
+    if (Number.isFinite(media.currentTime)) position = media.currentTime;
+    if (state === 'waiting') retry = setTimeout(() => {
+      if (media !== active) return;
+      if (media.ended || !media.isConnected) relinquish();
+      else if (media.paused) report(media, 'paused');
+      else report(media, !media.seeking && media.currentTime > position + .03 &&
+        media.readyState >= 3 ? 'playing' : 'waiting');
+    }, 10000);
+    const metadata = navigator.mediaSession?.metadata;
+    const title = String(metadata?.title || document.title.replace(/ [-|·] (?:YouTube(?: Music)?|Spotify|SoundCloud)$/i, '')).slice(0, 400);
+    const observedAt = lastAt = Math.max(lastAt + 1, Date.now());
+    try {
+      runtime.sendMessage({ islandBuffer: { state, title, position, token, observedAt,
+        artist: String(metadata?.artist ?? '').slice(0, 400),
+        duration: Number.isFinite(media.duration) ? media.duration : 0 } })?.catch?.(()=>{});
+    } catch {}
+  }
+  function relinquish() {
+    if (active) report(active, 'release');
+    active = token = phase = undefined;
+    position = 0;
+  }
+  function handle({type, target: m}) {
+    if (!(m instanceof HTMLMediaElement)) return;
+    if (active && active !== m && (active.paused || active.ended || !active.isConnected)) relinquish();
+    if (active && active !== m) return;
+    if (type === 'playing' || type === 'waiting' || type === 'stalled' || type === 'seeking') {
+      if (m.muted || m.paused || m.ended || !m.isConnected || type === 'stalled' && m.readyState >= 3) return;
+      if (!active) {
+        active = m;
+        token = documentToken + '-' + ++serial;
+      }
+      const state = type === 'playing' && !m.seeking ? 'playing' : 'waiting';
+      if (state !== phase || state === 'waiting' && Math.abs(m.currentTime - position) > .05) report(m, state);
+    } else if (active === m) {
+      if (type === 'timeupdate' || type === 'seeked') {
+        if (phase === 'waiting' && !m.paused && !m.seeking && m.readyState >= 3 &&
+            (type === 'seeked' || m.currentTime > position + .03)) report(m, 'playing');
+        else if (type === 'seeked' && m.paused) report(m, 'paused');
+      } else if (type === 'pause') report(m, 'paused');
+      else if (type !== 'volumechange' || m.muted) relinquish();
+    }
+  }
+  for (const type of ['waiting','stalled','seeking','seeked','playing','timeupdate','pause','ended','emptied','error','volumechange'])
+    document.addEventListener(type, handle, true);
+  addEventListener('pagehide', relinquish);
+})();

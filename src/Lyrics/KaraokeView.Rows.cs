@@ -16,6 +16,18 @@ public partial class KaraokeView
     // Recycle only inactive buttons within this song. A new label owns the
     // new text, so an outgoing highlight can never animate a different line.
     readonly Stack<Row> _spareRows = new();
+    readonly SolidColorBrush _synchronizedTextBrush = new(Colors.White);
+
+    internal Color SynchronizedTextColor => _synchronizedTextBrush.Color;
+
+    internal void SetSynchronizedTextColor(Color color)
+    {
+        if (_synchronizedTextBrush.Color == color) return;
+        _synchronizedTextBrush.Color = color;
+        foreach (var row in Rows.Children.OfType<Row>())
+            if (row.Content is KaraokeLyric label) label.SetSungColor(color);
+    }
+
     double[] _tops = [];
     double _lineProgress;
     int _firstRow, _endRow;
@@ -70,7 +82,7 @@ public partial class KaraokeView
     {
         var line = _lines[index];
         double scale = LyricMotion.RestScale;
-        var label = new KaraokeLyric(line.Text, karaoke: true)
+        var label = new KaraokeLyric(line.Text, karaoke: true, textBrush: _synchronizedTextBrush)
         {
             Opacity = InactiveOpacity,
             RenderTransformOrigin = new Point(0, 0.5),
@@ -90,7 +102,7 @@ public partial class KaraokeView
         button.Cursor = _canSeek ? Cursors.Hand : Cursors.Arrow;
         if (index == _current)
         {
-            LyricMotion.Highlight(label, (ScaleTransform)label.RenderTransform, true, TimeSpan.Zero, InactiveOpacity, 0.64);
+            LyricMotion.Highlight(label, (ScaleTransform)label.RenderTransform, true, TimeSpan.Zero, InactiveOpacity, KaraokeLyric.ActiveUnsungOpacity);
             label.Progress = _lineProgress;
         }
         return button;

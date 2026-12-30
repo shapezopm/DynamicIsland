@@ -21,7 +21,7 @@ public partial class MainWindow
 
     void UpdatePointerLyric()
     {
-        if (_pointerLyricBroken) return;
+        if (_pointerLyricBroken || PrivateMusic) return;
         (string text, double sung, double seconds) = PointerLyricLine();
         if (text.Length != 0) _lastPointerLyric = _clock.Elapsed;
         else

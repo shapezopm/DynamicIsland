@@ -22,30 +22,30 @@ public partial class MainWindow
         var form = new StackPanel { Margin = new Thickness(16) };
         var user = new TextBox { Text = _lastFmUser, MaxLength = 100, Margin = new Thickness(0, 4, 0, 10) };
         var key = new PasswordBox { Password = _lastFmKey, MaxLength = 128, Margin = new Thickness(0, 4, 0, 6) };
-        AutomationProperties.SetName(user, "Имя пользователя Last.fm");
-        AutomationProperties.SetName(key, "Ключ API Last.fm");
-        var api = new Button { Content = "Получить ключ Last.fm", Margin = new Thickness(0, 0, 0, 10) };
+        AutomationProperties.SetName(user, ("Last.fm") + " · " + IslandLocale.T("media.username", "Имя пользователя"));
+        AutomationProperties.SetName(key, ("Last.fm") + " · " + IslandLocale.T("media.apiKey", "Ключ API"));
+        var api = new Button { Content = IslandLocale.T("media.getKey", "Получить ключ API") + " · " + ("Last.fm"), Margin = new Thickness(0, 0, 0, 10) };
         var secret = new PasswordBox { MaxLength = 128, Margin = new Thickness(0, 4, 0, 6) };
-        var connect = new Button { Content = _lastFmAccount is null ? "Разрешить доступ к лайкам" : "Сменить аккаунт для лайков",
+        var connect = new Button { Content = _lastFmAccount is null ? IslandLocale.T("media.connectLikes", "Разрешить доступ к лайкам") : IslandLocale.T("media.changeAccount", "Сменить аккаунт для лайков"),
             Margin = new Thickness(0, 0, 0, 6) };
-        var love = new Button { Content = "Добавить текущий трек в понравившиеся", IsEnabled = _lastFmAccount is not null,
+        var love = new Button { Content = IslandLocale.T("media.likeAdd", "Добавить текущий трек в понравившиеся"), IsEnabled = _lastFmAccount is not null,
             Margin = new Thickness(0, 0, 0, 4) };
-        var unlove = new Button { Content = "Убрать текущий трек из понравившихся", IsEnabled = _lastFmAccount is not null };
+        var unlove = new Button { Content = IslandLocale.T("media.likeRemove", "Убрать текущий трек из понравившихся"), IsEnabled = _lastFmAccount is not null };
         var accountStatus = new TextBlock { Text = _lastFmAccount?.User ?? "", Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap };
-        var load = new Button { Content = "Загрузить историю", IsDefault = true };
+        var load = new Button { Content = IslandLocale.T("media.loadHistory", "Загрузить историю"), IsDefault = true };
         var tracks = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
         var title = new DockPanel { Margin = new Thickness(10, 0, 8, 8) };
         var close = new Button { Content = "×", Width = 34, Height = 32 };
         DockPanel.SetDock(close, Dock.Right);
-        AutomationProperties.SetName(close, "Закрыть Last.fm");
+        AutomationProperties.SetName(close, IslandLocale.T("media.close", "Закрыть") + " · " + ("Last.fm"));
         title.Children.Add(close);
         title.Children.Add(new TextBlock { Text = "Last.fm", FontSize = 19, FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(title);
-        AddSection("История", Label("Имя пользователя"), user, Label("Ключ API · хранится до закрытия Острова"),
+        AddSection(IslandLocale.T("media.history", "История"), Label(IslandLocale.T("media.username", "Имя пользователя")), user, Label(IslandLocale.T("media.apiKey", "Ключ API") + " · " + IslandLocale.T("media.apiLifetime", "Хранится до закрытия Острова")),
             key, api, load, tracks);
-        AddSection("Понравившиеся", Label("Секрет приложения Last.fm"), secret, connect, accountStatus, love, unlove);
+        AddSection(IslandLocale.T("media.favorites", "Понравившиеся"), Label(("Last.fm") + " · " + IslandLocale.T("media.appSecret", "Секрет приложения")), secret, connect, accountStatus, love, unlove);
 
         foreach (var control in new Control[] { user, key, secret })
         {
@@ -111,8 +111,8 @@ public partial class MainWindow
                     _lastFmUser = user.Text = account;
                     pending = null;
                     secret.Clear();
-                    accountStatus.Text = $"Лайки подключены · {account}";
-                    connect.Content = "Сменить аккаунт для лайков";
+                    accountStatus.Text = IslandLocale.T("media.likesConnected", "Лайки подключены") + " · " + account;
+                    connect.Content = IslandLocale.T("media.changeAccount", "Сменить аккаунт для лайков");
                     love.IsEnabled = unlove.IsEnabled = true;
                     SetIntegrationStatus("Last.fm", "Лайки подключены", _green);
                 }
@@ -121,27 +121,27 @@ public partial class MainWindow
                     string apiKey = key.Password.Trim(), apiSecret = secret.Password.Trim();
                     if (apiKey.Length != 32 || apiSecret.Length != 32)
                     {
-                        accountStatus.Text = "Введите ключ API и секрет приложения Last.fm.";
+                        accountStatus.Text = IslandLocale.F("media.required","Требуется: {0}",IslandLocale.T("media.apiKey", "Ключ API") + " · " + IslandLocale.T("media.appSecret", "Секрет приложения"));
                         return;
                     }
                     var result = await CallLastFmAsync(apiKey, apiSecret, "auth.getToken", false, lifetime.Token);
                     string token = result.GetProperty("token").GetString() ?? throw new JsonException();
                     pending = (apiKey, apiSecret, token);
                     OpenIntegrationSite($"https://www.last.fm/api/auth/?api_key={Uri.EscapeDataString(apiKey)}&token={Uri.EscapeDataString(token)}");
-                    accountStatus.Text = "Разрешите доступ в браузере и вернитесь в остров.";
-                    connect.Content = "Завершить подключение";
+                    accountStatus.Text = IslandLocale.T("media.browserAuth", "Разрешите доступ в браузере и вернитесь в остров.");
+                    connect.Content = IslandLocale.T("media.completeConnection", "Завершить подключение");
                 }
             }
             catch (LastFmApiError ex)
             {
                 if (ex.Code == 4 || ex.Code == 15) pending = null;
-                connect.Content = pending is null ? "Разрешить доступ к лайкам" : "Завершить подключение";
-                accountStatus.Text = pending is null ? $"Last.fm отклонил запрос · {ex.Code}"
-                    : "Last.fm ещё не подтвердил доступ. Проверьте согласие в браузере.";
+                connect.Content = pending is null ? IslandLocale.T("media.connectLikes", "Разрешить доступ к лайкам") : IslandLocale.T("media.completeConnection", "Завершить подключение");
+                accountStatus.Text = pending is null ? ("Last.fm") + " · " + IslandLocale.T("media.rejected", "Запрос отклонён") + " · " + ex.Code.ToString(IslandLocale.Culture())
+                    : ("Last.fm") + " · " + IslandLocale.T("media.waiting", "Ждёт подключения") + " · " + IslandLocale.T("media.browserAuth", "Разрешите доступ в браузере и вернитесь в Остров.");
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or OperationCanceledException)
             {
-                if (!lifetime.IsCancellationRequested) accountStatus.Text = "Не удалось связаться с Last.fm.";
+                if (!lifetime.IsCancellationRequested) accountStatus.Text = ("Last.fm") + " · " + IslandLocale.T("media.unavailable", "Подключение недоступно");
             }
             finally { connect.IsEnabled = true; }
         };
@@ -154,30 +154,30 @@ public partial class MainWindow
             TrackSnapshot track = _media.Snapshot;
             if (!_media.HasTrack || string.IsNullOrWhiteSpace(track.Artist) || string.IsNullOrWhiteSpace(track.Title))
             {
-                accountStatus.Text = "Запустите трек с названием и исполнителем.";
+                accountStatus.Text = IslandLocale.T("media.playNamed", "Запустите трек с названием и исполнителем.");
                 return;
             }
             connect.IsEnabled = love.IsEnabled = unlove.IsEnabled = false;
-            accountStatus.Text = "Обновляю понравившиеся…";
+            accountStatus.Text = IslandLocale.T("media.likeUpdating", "Обновляю понравившиеся…");
             try
             {
                 await CallLastFmAsync(account.Key, account.Secret, liked ? "track.love" : "track.unlove", true,
                     lifetime.Token, ("sk", account.Session), ("artist", track.Artist), ("track", track.Title));
-                accountStatus.Text = liked ? $"Добавлено · {track.Title}" : $"Убрано · {track.Title}";
+                accountStatus.Text = liked ? IslandLocale.T("media.added", "Добавлено") + " · " + track.Title : IslandLocale.T("media.removed", "Убрано") + " · " + track.Title;
             }
             catch (LastFmApiError ex)
             {
                 if (ex.Code == 9)
                 {
                     _lastFmAccount = null;
-                    connect.Content = "Разрешить доступ к лайкам";
+                    connect.Content = IslandLocale.T("media.connectLikes", "Разрешить доступ к лайкам");
                     SetIntegrationStatus("Last.fm", "Требуется вход", BrushResource("Faint"));
                 }
-                accountStatus.Text = ex.Code == 9 ? "Подключите Last.fm заново." : $"Last.fm отклонил запрос · {ex.Code}";
+                accountStatus.Text = ex.Code == 9 ? IslandLocale.T("media.reconnect", "Подключить заново") + " · " + ("Last.fm") : ("Last.fm") + " · " + IslandLocale.T("media.rejected", "Запрос отклонён") + " · " + ex.Code.ToString(IslandLocale.Culture());
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
             {
-                if (!lifetime.IsCancellationRequested) accountStatus.Text = "Last.fm не подтвердил изменение.";
+                if (!lifetime.IsCancellationRequested) accountStatus.Text = ("Last.fm") + " · " + IslandLocale.T("media.notConfirmed", "Изменение не подтверждено");
             }
             finally
             {
@@ -189,9 +189,9 @@ public partial class MainWindow
         load.Click += async (_, _) =>
         {
             string name = user.Text.Trim(), apiKey = key.Password.Trim();
-            if (name.Length == 0 || apiKey.Length == 0) { tracks.Text = "Введите имя и ключ API."; return; }
+            if (name.Length == 0 || apiKey.Length == 0) { tracks.Text = IslandLocale.F("media.required","Требуется: {0}",IslandLocale.T("media.username", "Имя пользователя") + " · " + IslandLocale.T("media.apiKey", "Ключ API")); return; }
             load.IsEnabled = false;
-            tracks.Text = "Загрузка…";
+            tracks.Text = IslandLocale.T("media.loading", "Загрузка…");
             try
             {
                 string address = LastFmEndpoint + "?method=user.getrecenttracks&format=json&limit=5"
@@ -202,23 +202,23 @@ public partial class MainWindow
                 if (lifetime.IsCancellationRequested) return;
                 if (!result.RootElement.TryGetProperty("recenttracks", out var history))
                 {
-                    tracks.Text = "Last.fm не принял имя пользователя или ключ.";
+                    tracks.Text = ("Last.fm") + " · " + IslandLocale.T("media.rejected", "Запрос отклонён") + " · " + IslandLocale.T("media.username", "Имя пользователя") + " · " + IslandLocale.T("media.apiKey", "Ключ API");
                     return;
                 }
                 var lines = history.GetProperty("track").EnumerateArray().Take(5).Select(track =>
                 {
                     bool playing = track.TryGetProperty("@attr", out var attr)
                         && attr.TryGetProperty("nowplaying", out var state) && state.GetString() == "true";
-                    return (playing ? "Сейчас играет · " : "") + track.GetProperty("artist").GetProperty("#text").GetString()
+                    return (playing ? IslandLocale.T("media.nowPlaying", "Сейчас играет") + " · " : "") + track.GetProperty("artist").GetProperty("#text").GetString()
                         + " — " + track.GetProperty("name").GetString();
                 }).ToArray();
                 _lastFmUser = name;
                 _lastFmKey = apiKey;
-                tracks.Text = lines.Length == 0 ? "История пока пуста." : string.Join(Environment.NewLine, lines);
+                tracks.Text = lines.Length == 0 ? IslandLocale.T("media.emptyHistory", "История пока пуста.") : string.Join(Environment.NewLine, lines);
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
             {
-                if (!lifetime.IsCancellationRequested) tracks.Text = "Не удалось загрузить историю. Проверьте имя и ключ API.";
+                if (!lifetime.IsCancellationRequested) tracks.Text = IslandLocale.T("media.history", "История") + " · " + IslandLocale.T("media.unavailable", "Подключение недоступно") + ". " + IslandLocale.F("media.required","Требуется: {0}",IslandLocale.T("media.username", "Имя пользователя") + " · " + IslandLocale.T("media.apiKey", "Ключ API"));
             }
             finally { load.IsEnabled = true; }
         };

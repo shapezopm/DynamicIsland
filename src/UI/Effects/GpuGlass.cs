@@ -72,7 +72,7 @@ sealed class GpuGlass : IDisposable
             throw new InvalidOperationException("GPU backdrop capture exclusion failed");
         var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(window);
         Sigma=(float)(blur*.73*dpi.DpiScaleY);
-        int height=(int)Math.Ceiling(MainWindow.BufferHeight(622,1)*dpi.DpiScaleY);
+        int height=(int)Math.Ceiling(Math.Max(window.ActualHeight,MainWindow.BufferHeight(622,Math.Max(1,Settings.Scale/100d)))*dpi.DpiScaleY);
         int width=(int)Math.Ceiling(window.ActualWidth*dpi.DpiScaleX);
         int hr=Export<Start>("StartGlass")(front,width,height,Sigma,out instance,out var swap);
         Marshal.ThrowExceptionForHR(hr);

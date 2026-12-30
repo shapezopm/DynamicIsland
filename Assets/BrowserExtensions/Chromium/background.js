@@ -237,7 +237,17 @@ async function connectMusic() {
         if(items.some(d=>!d.incognito && !d.paused)) downloadTimer=setTimeout(refresh,800);
       } catch {} finally {inspecting=false;if(repeat){repeat=false;void refresh();}}
     };
-    const changed=()=>{clearTimeout(downloadTimer);downloadTimer=setTimeout(refresh,100);};
+    let completedFiles = false;
+    const changed = delta => {
+      clearTimeout(downloadTimer);
+      downloadTimer = setTimeout(refresh, 100);
+      if (!completedFiles || delta?.state?.current !== 'complete') return;
+      void dl.search({id: delta.id}).then(([item]) => {
+        if (item && item.state === 'complete' && item.exists !== false && !item.incognito && item.filename &&
+            musicReady && musicSocket === socket && socket.readyState === WebSocket.OPEN)
+          socket.send(JSON.stringify({completedFile: item.filename}));
+      }).catch(() => {});
+    };
     const handshake = setTimeout(() => socket.close(), 4500);
     socket.addEventListener('open', () => socket.send(nonce));
     socket.addEventListener('close', () => {
@@ -269,6 +279,7 @@ async function connectMusic() {
         if (message.ready === true) {
           clearTimeout(handshake);
           musicReady = true;
+          completedFiles = message.completedFiles === true;
           if(dl){
             dl.onCreated.addListener(changed);
             dl.onChanged.addListener(changed);
@@ -279,6 +290,10 @@ async function connectMusic() {
           keepAlive ??= setInterval(() => {
             if (socket.readyState === WebSocket.OPEN) socket.send('ping');
           }, 20000);
+          return;
+        }
+        if (musicReady && typeof message.completedFiles === 'boolean') {
+          completedFiles = message.completedFiles;
           return;
         }
         if(musicReady && dl && message.action==='download'){
@@ -331,3 +346,33 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
   respond(musicReady);
 });
 void connectMusic().catch(() => {});
+
+const bufferTabs = new Map();
+const bufferEngine = api.runtime.getURL('').startsWith('moz-extension:') ? 'gecko' : 'chromium';
+function sendBuffer(signal) {
+  if (!musicReady || musicSocket?.readyState !== WebSocket.OPEN) return false;
+  try { musicSocket.send(JSON.stringify({bufferState: {...signal, engine:bufferEngine}})); return true; }
+  catch { return false; }
+}
+api.runtime.onMessage.addListener((message, sender) => {
+  const signal = message?.islandBuffer;
+  const tab = sender.tab?.id;
+  if (!signal || !Number.isInteger(tab) || tab < 0 || sender.tab.incognito) return;
+  const frame = sender.frameId ?? 0;
+  if (!sendBuffer({...signal, tab, frame})) return;
+  let frames = bufferTabs.get(tab);
+  if (signal.state === 'waiting' || signal.state === 'paused') {
+    if (!frames) bufferTabs.set(tab, frames = new Map());
+    frames.set(frame, signal.token);
+  } else if (frames?.get(frame) === signal.token) {
+    frames.delete(frame);
+    if (!frames.size) bufferTabs.delete(tab);
+  }
+});
+api.tabs.onRemoved.addListener(tab => {
+  const frames = bufferTabs.get(tab);
+  if (!frames) return;
+  bufferTabs.delete(tab);
+  for (const [frame, token] of frames)
+    sendBuffer({state:'release', tab, frame, token, observedAt:Date.now()});
+});

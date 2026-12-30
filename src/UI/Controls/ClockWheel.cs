@@ -11,13 +11,17 @@ namespace DynamicIsland;
 public sealed class ClockWheel : FrameworkElement
 {
     const int WheelDelta = 120;
-    const double RowHeight = 48, FontSize = 35;
+    const double RowHeight = 48, FontSize = 35, LabelRowHeight = 36;
     readonly Spring _position = new(0, 260, 30);
     readonly FrameLoop _loop;
     FormattedText[]? _numbers;
     double _dpi;
     int _wheelRemainder;
     long _lastWheel;
+    string[]? _labels;
+    int _reportedLabel=-1, _labelStart;
+    double _labelDragAt;
+    bool _labelDragging;
 
     public ClockWheel()
     {
@@ -30,11 +34,23 @@ public sealed class ClockWheel : FrameworkElement
             if (IsVisible) return;
             _loop.Stop();
             _position.Snap(Value);
+            _labelDragging=false;
+            if(IsMouseCaptured)ReleaseMouseCapture();
         };
     }
 
     public int Count { get; set; } = 60;
     public bool ExposeAutomationRange { get; set; }
+    public int LabelRows { get; set; } = 3;
+    public double LabelSidePadding { get; set; } = 12;
+    internal event EventHandler? LabelAccepted;
+    public string Labels
+    {
+        get => _labels==null ? "" : string.Join('|',_labels);
+        set { _labels=string.IsNullOrWhiteSpace(value) ? null : value.Split('|'); if(_labels!=null)Count=_labels.Length; _numbers=null; InvalidateVisual(); }
+    }
+    public event EventHandler? SelectionChanged;
+    bool LabelMode => _labels!=null && _labels.Length>0;
 
     protected override AutomationPeer? OnCreateAutomationPeer() =>
         ExposeAutomationRange ? new ClockWheelAutomationPeer(this) : base.OnCreateAutomationPeer();
@@ -56,7 +72,7 @@ public sealed class ClockWheel : FrameworkElement
     internal void ShowValue(int value, bool animate)
     {
         int delta = value - Value;
-        if (Math.Abs(delta) > Count / 2) delta -= Math.Sign(delta) * Count;
+        if (!LabelMode && Math.Abs(delta) > Count / 2) delta -= Math.Sign(delta) * Count;
         if (animate && IsVisible && Math.Abs(delta) <= 2) Step(delta);
         else Value = value;
     }
@@ -68,12 +84,13 @@ public sealed class ClockWheel : FrameworkElement
         else Step(delta);
     }
 
-    int Wrap(int value) => (value % Count + Count) % Count;
+    int Wrap(int value) => LabelMode ? Math.Clamp(value,0,Count-1) : (value % Count + Count) % Count;
 
     internal void Step(int delta)
     {
         if (delta == 0) return;
-        _position.Target += delta;
+        if(LabelMode && Wrap(Value+delta)==Value)return;
+        _position.Target = LabelMode ? Wrap(Value+delta) : _position.Target+delta;
         if (SystemParameters.ClientAreaAnimation) _loop.Start();
         else _position.Snap(Value);
         ReportValue();
@@ -81,7 +98,8 @@ public sealed class ClockWheel : FrameworkElement
 
     void ReportValue()
     {
-        AutomationProperties.SetItemStatus(this, Value.ToString("00", CultureInfo.InvariantCulture));
+        AutomationProperties.SetItemStatus(this, LabelMode ? _labels![Value] : Value.ToString("00", CultureInfo.InvariantCulture));
+        if(LabelMode && _reportedLabel!=Value) { _reportedLabel=Value; SelectionChanged?.Invoke(this,EventArgs.Empty); }
         InvalidateVisual();
         if (UIElementAutomationPeer.FromElement(this) is ClockWheelAutomationPeer peer)
             peer.ReportValue(Value);
@@ -110,6 +128,7 @@ public sealed class ClockWheel : FrameworkElement
                 throw new ArgumentOutOfRangeException(nameof(value));
             wheel.Picked?.Invoke(wheel, EventArgs.Empty);
             wheel.Value = (int)value;
+            wheel.LabelAccepted?.Invoke(wheel,EventArgs.Empty);
         }
 
         public void ReportValue(int value)
@@ -131,7 +150,7 @@ public sealed class ClockWheel : FrameworkElement
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
-        if (Native.IsCtrlDown) return;
+        if (Native.IsCtrlDown && !LabelMode) return;
         Picked?.Invoke(this, EventArgs.Empty);
         int delta = Native.PhysicalTouchpadWheelDelta(e.Delta);
         long now = Environment.TickCount64;
@@ -147,13 +166,48 @@ public sealed class ClockWheel : FrameworkElement
     {
         Focus();
         Picked?.Invoke(this, EventArgs.Empty);
+        if(LabelMode) { BeginLabelDrag(e.GetPosition(this).Y); CaptureMouse(); }
         e.Handled = true;
     }
 
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => e.Handled = true;
+    internal void BeginLabelDrag(double y)
+    {
+        if(!LabelMode)return;
+        _labelDragging=true; _labelStart=Value; _labelDragAt=y;
+    }
+    internal void MoveLabelDrag(double y)
+    {
+        if(!LabelMode || !_labelDragging)return;
+        int target=Wrap(_labelStart+(int)Math.Round((_labelDragAt-y)/LabelRowHeight,MidpointRounding.AwayFromZero));
+        RequestStep(target-Value);
+    }
+    internal void EndLabelDrag(double y)
+    {
+        if(!LabelMode || !_labelDragging)return;
+        _labelDragging=false;
+        if(Math.Abs(_labelDragAt-y)<5)
+        {
+            RequestStep((int)Math.Round((y-ActualHeight/2)/LabelRowHeight,MidpointRounding.AwayFromZero));
+            LabelAccepted?.Invoke(this,EventArgs.Empty);
+        }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if(LabelMode && _labelDragging) { MoveLabelDrag(e.GetPosition(this).Y); e.Handled=true; }
+    }
+    protected override void OnLostMouseCapture(MouseEventArgs e) { _labelDragging=false; base.OnLostMouseCapture(e); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if(LabelMode) { EndLabelDrag(e.GetPosition(this).Y); if(IsMouseCaptured)ReleaseMouseCapture(); }
+        e.Handled=true;
+    }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (LabelMode && e.Key is Key.Home or Key.End)
+        {
+            RequestStep((e.Key==Key.Home ? 0 : Count-1)-Value); e.Handled=true;return;
+        }
         if (e.Key is not (Key.Up or Key.Down)) return;
         Picked?.Invoke(this, EventArgs.Empty);
         RequestStep(e.Key == Key.Up ? -1 : 1);
@@ -171,12 +225,34 @@ public sealed class ClockWheel : FrameworkElement
             var font = (FontFamily)FindResource("Display");
             var face = new Typeface(font, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
             _numbers = Enumerable.Range(0, Count).Select(number => new FormattedText(
-                number.ToString("00", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, face, FontSize, Brushes.White, dpi)).ToArray();
+                LabelMode ? _labels![number] : number.ToString("00", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                LabelMode && _labels![number].Any(c=>c is >= '\u0590' and <= '\u08ff') ? FlowDirection.RightToLeft : FlowDirection.LeftToRight, face, LabelMode ? 17 : FontSize, Brushes.White, dpi)).ToArray();
             _dpi = dpi;
         }
 
         double position = _position.Value, x = ActualWidth / 2;
+        if(LabelMode)
+        {
+            // Existing clock spring, but a finite iOS-style drum with a centered selection and fading adjacent rows.
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(38,255,255,255)),null,
+                new Rect(3,ActualHeight/2-LabelRowHeight/2,Math.Max(0,ActualWidth-6),LabelRowHeight),10,10);
+            for (int index=0;index<Count;index++)
+            {
+                double d=index-position, a=Math.Abs(d);
+                double fade=LabelRows<=3 ? .57 : 2d/(Math.Clamp(LabelRows,3,11)+1);
+                double opacity=Math.Max(0,1-a*fade);
+                if(opacity<=0)continue;
+                double y=ActualHeight/2+d*LabelRowHeight;
+                var text=_numbers[index]; double scale=Math.Min(1,Math.Max(1,ActualWidth-LabelSidePadding)/Math.Max(1,text.Width))*(1-Math.Min(1,a)*.13);
+                dc.PushOpacity(opacity);
+                dc.PushTransform(new ScaleTransform(scale,scale,x,y));
+                // WPF measures RTL runs from their right-leading edge. Keep either script on the same axis.
+                double origin=text.FlowDirection==FlowDirection.RightToLeft?x+text.Width/2:x-text.Width/2;
+                dc.DrawText(text,new Point(origin,y-text.Height/2));
+                dc.Pop();dc.Pop();
+            }
+            return;
+        }
         int first = (int)Math.Floor(position);
         for (int index = first; index <= first + 1; index++)
         {

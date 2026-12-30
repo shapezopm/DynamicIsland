@@ -28,6 +28,17 @@ public sealed class Goo : FrameworkElement
     bool _bubbleDetached;
     bool _flashing;
 
+    internal bool HolidayRim { get; private set; }
+    Geometry? _winterMask;
+    internal Rect HolidayBubble=>_bubble;
+    internal Rect HolidayVoice=>_oppositeBubble;
+    internal Rect HolidayClock=>_clockRail;
+    internal void SetHolidayRims(bool all,Geometry? mask)
+    {
+        if(HolidayRim==all && ReferenceEquals(mask,_winterMask))return;
+        HolidayRim=all;_winterMask=mask;
+        InvalidateVisual();
+    }
     public Goo() => _edge = new Pen(_rim, 2 * RimWidth) { LineJoin = PenLineJoin.Round };
 
     public void Tint(Color? color, Duration time)
@@ -76,12 +87,15 @@ public sealed class Goo : FrameworkElement
         InvalidateVisual();
     }
 
+    Geometry? _outerPill;
     public void SetShape(Rect pill, double radius, Rect bubble, Rect oppositeBubble, double bubbleOpacity, bool bubbleDetached,
-        Rect clockRail, double clockRailOpacity)
+        Rect clockRail, double clockRailOpacity, Geometry? outerPill = null)
     {
-        if (pill == _pill && radius == _radius && bubble == _bubble && oppositeBubble == _oppositeBubble
-            && bubbleOpacity == _bubbleOpacity && bubbleDetached == _bubbleDetached
-            && clockRail == _clockRail && clockRailOpacity == _clockRailOpacity) return;
+        bool sameContour = outerPill == _outerPill && pill == _pill && radius == _radius && bubble == _bubble
+            && oppositeBubble == _oppositeBubble && bubbleDetached == _bubbleDetached && clockRail == _clockRail;
+        if (sameContour && bubbleOpacity == _bubbleOpacity && clockRailOpacity == _clockRailOpacity) return;
+        if (!sameContour) _contoursDirty = true;
+        _outerPill = outerPill;
         _pill = pill;
         _radius = radius;
         _bubble = bubble;
@@ -93,34 +107,60 @@ public sealed class Goo : FrameworkElement
         InvalidateVisual();
     }
 
+    // Cache only the current contours, never a history of spring positions. Glass samples,
+    // detached-rail opacity and a holiday rim switch can repaint an unchanged silhouette.
+    struct Contour
+    {
+        internal Geometry? Body;
+        internal GeometryGroup? Rim;
+        internal Contour(Geometry body) { Body = body; Rim = null; }
+    }
+    bool _contoursDirty = true;
+    Contour _mainContour, _clockContour, _bubbleContour, _oppositeContour;
+    Geometry? _mainOuter;
+
     protected override void OnRender(DrawingContext dc)
     {
         GlassSession.BeginFrame(this);
         if (_pill.IsEmpty) return;
-        Geometry body = Outline(_pill, _radius);
-        DrawDetachedBubble(dc, _clockRail, _clockRailOpacity);
-        if (_bubbleDetached) DrawDetachedBubble(dc, _bubble, _bubbleOpacity);
-        else body = AddBubble(dc, body, _bubble);
-        body = AddBubble(dc, body, _oppositeBubble);
-        DrawBody(dc, body);
+        if (_contoursDirty)
+        {
+            Geometry body = Outline(_pill, _radius);
+            _clockContour = _clockRail.IsEmpty ? default : new(Outline(_clockRail, _clockRail.Height / 2));
+            _bubbleContour = _oppositeContour = default;
+            if (_bubbleDetached)
+            {
+                if (!_bubble.IsEmpty) _bubbleContour = new(Outline(_bubble, _bubble.Height / 2));
+            }
+            else body = AddBubble(body, _bubble, ref _bubbleContour);
+            body = AddBubble(body, _oppositeBubble, ref _oppositeContour);
+            _mainContour = new(body);
+            _mainOuter = (_bubbleDetached || _bubble.IsEmpty) && _oppositeBubble.IsEmpty ? _outerPill : null;
+            _contoursDirty = false;
+        }
+        DrawDetachedBubble(dc, ref _clockContour, _clockRailOpacity);
+        if (_bubbleDetached) DrawDetachedBubble(dc, ref _bubbleContour, _bubbleOpacity);
+        else DrawBody(dc, ref _bubbleContour);
+        DrawBody(dc, ref _oppositeContour);
+        DrawBody(dc, ref _mainContour, _mainOuter);
     }
 
-    void DrawDetachedBubble(DrawingContext dc, Rect box, double opacity)
+    void DrawDetachedBubble(DrawingContext dc, ref Contour contour, double opacity)
     {
-        if (box.IsEmpty) return;
+        if (contour.Body is null) return;
         dc.PushOpacity(opacity);
-        DrawBody(dc, Outline(box, box.Height / 2));
+        DrawBody(dc, ref contour);
         dc.Pop();
     }
 
-    Geometry AddBubble(DrawingContext dc, Geometry body, Rect box)
+    Geometry AddBubble(Geometry body, Rect box, ref Contour separate)
     {
         if (box.IsEmpty) return body;
         Geometry bubble = Outline(box, box.Height / 2);
         Geometry? neck = CreateNeck(box);
         if (neck == null && !_pill.IntersectsWith(box))
         {
-            DrawBody(dc, bubble);
+            separate = new(bubble);
             return body;
         }
 
@@ -141,18 +181,48 @@ public sealed class Goo : FrameworkElement
         edge.GradientStops[2].Color=Color.FromArgb(32,color.R,color.G,color.B);
     }
 
-    void DrawBody(DrawingContext dc, Geometry body)
+    void DrawRim(DrawingContext dc,Brush? brush,Pen? pen,Geometry shape)
     {
-        Rect around = body.Bounds;
-        around.Inflate(2 * RimWidth, 2 * RimWidth);
-        var outside = new GeometryGroup { FillRule = FillRule.EvenOdd };
-        outside.Children.Add(new RectangleGeometry(around));
-        outside.Children.Add(body);
+        if(HolidayRim)return;
+        if(_winterMask!=null)dc.PushClip(_winterMask);
+        dc.DrawGeometry(brush,pen,shape);
+        if(_winterMask!=null)dc.Pop();
+    }
 
-        dc.PushClip(outside);
-        dc.DrawGeometry(null, _edge, body);
-        if (_flashing) dc.DrawGeometry(null, _flash.Line, body);
-        dc.Pop();
+    void DrawBody(DrawingContext dc, ref Contour contour, Geometry? outer = null)
+    {
+        if (contour.Body is not {} body) return;
+        // With full tinsel and no flash, not a single draw uses the normal rim.
+        if (!HolidayRim || _flashing)
+        {
+            if (contour.Rim is not {} rim)
+            {
+                rim = new GeometryGroup { FillRule = FillRule.EvenOdd };
+                Geometry ringOuter;
+                if (outer is not null) ringOuter = outer;
+                else
+                {
+                    Rect around = body.Bounds;
+                    around.Inflate(2 * RimWidth, 2 * RimWidth);
+                    ringOuter = new RectangleGeometry(around);
+                }
+                rim.Children.Add(ringOuter);
+                rim.Children.Add(body);
+                contour.Rim = rim;
+            }
+            if (outer is not null)
+            {
+                DrawRim(dc,_rim,null,rim);
+                if (_flashing) dc.DrawGeometry(_flash.Edge,null,rim);
+            }
+            else
+            {
+                dc.PushClip(rim);
+                DrawRim(dc,null,_edge,body);
+                if (_flashing) dc.DrawGeometry(null,_flash.Line,body);
+                dc.Pop();
+            }
+        }
         if (GlassSession.Draw(dc, body, this)) return;
         dc.DrawGeometry(_fill, null, body);
         if (Settings.GlassEnabled && Settings.LiquidGlass)

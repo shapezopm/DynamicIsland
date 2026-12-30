@@ -75,10 +75,10 @@ public partial class ActivitiesView : UserControl
         SyncButtons();
         Height = 56 + Math.Max(68, 54 * Math.Min(tasks.Length, 5));
         Hint.SetVisible(tasks.Length == 0);
-        Hint.Text = !Settings.Activities ? "Следить за окнами операций и файлами в папке «Загрузки» на этом компьютере."
+        Hint.Text = !Settings.Activities ? IslandLocale.T("system.actEnable","Следить за окнами операций и файлами в папке «Загрузки» на этом компьютере.")
 
-            : Settings.GameMode ? "Отслеживание приостановлено в игровом режиме."
-            : "Пока нет операций. Здесь появятся загрузки и прогресс работы с файлами.";
+            : Settings.GameMode ? IslandLocale.T("system.gamePause","Отслеживание приостановлено в игровом режиме.")
+            : IslandLocale.T("system.actEmpty","Пока нет операций. Здесь появятся загрузки и прогресс работы с файлами.");
     }
 
     void Back_Click(object sender, RoutedEventArgs e) => Back?.Invoke();

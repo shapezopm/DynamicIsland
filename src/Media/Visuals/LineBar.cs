@@ -213,8 +213,11 @@ public sealed class LineBar : FrameworkElement
         SeekHover.Lift => _pointedColumn >= 0 && _columns[_pointedColumn] == column ? LiftThickness : RestThickness,
         SeekHover.Wave => _pointed
             ? RestThickness + WaveHeight * RipplePulse(column.Center - x, _wavePhase, WavePitch) : RestThickness,
-        _ => _pointed ? RestThickness + BulgeThickness * Math.Exp(-Math.Pow(DistanceTo(column, x) / BulgeReach, 2)) : RestThickness,
+        _ => _pointed ? RestThickness + MagnifierRise(DistanceTo(column, x)) : RestThickness,
     };
+
+    internal static double MagnifierRise(double offset) =>
+        BulgeThickness * Math.Exp(-Math.Pow(offset / BulgeReach, 2));
 
     double DistanceTo(Column column, double x) =>
         Solid ? Math.Abs(column.Center - x) : Math.Max(0, Math.Max(column.Left - x, x - column.Right));

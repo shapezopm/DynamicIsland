@@ -5,12 +5,13 @@ namespace DynamicIsland;
 
 internal sealed record DisplayInfo(string Id, Rect Bounds, bool Primary)
 {
+    internal double Inches { get; init; }
     internal int Number { get; init; }
-    internal int Anchor { get; init; } = 1;
-    internal Point IslandCenter(double dpi)
+    internal DisplayRotation? Rotation { get; init; }
+    internal Point ActivitySlotCenter(int slot,double dpi)
     {
         double shift = Math.Max(0, Bounds.Width / 2 - 310 * dpi);
-        return new Point(Center.X + (Anchor - 1) * shift, Center.Y);
+        return new Point(Center.X + (slot - 1) * shift, Center.Y);
     }
     internal IntPtr Handle { get; init; }
     internal Point Center => new(Bounds.Left + Bounds.Width / 2, Bounds.Top + Bounds.Height / 2);
@@ -20,14 +21,6 @@ internal sealed record DisplayInfo(string Id, Rect Bounds, bool Primary)
 
 static partial class Native
 {
-    public static IntPtr ActiveMonitor(IntPtr self)
-    {
-        var window = GetForegroundWindow();
-        return window == self || window == IntPtr.Zero || window == GetShellWindow() || IsToolWindow(window)
-            ? IntPtr.Zero : MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-    }
-
-
     delegate bool MonitorCallback(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
     [DllImport("user32.dll")]
     static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorCallback callback, IntPtr data);
@@ -44,13 +37,41 @@ static partial class Native
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     static extern bool EnumDisplayDevices(string name,uint index,ref DisplayDevice device,uint flags);
-    static string DeviceKey(string name)
+    static string DeviceKey(string name, out double inches)
     {
+        inches=0;
         var device=new DisplayDevice {Size=Marshal.SizeOf<DisplayDevice>()};
         if(!EnumDisplayDevices(name,0,ref device,1)||string.IsNullOrEmpty(device.Id))return name;
+        var parts=device.Id.Split('#');
+        if (parts.Length>=3)
+        {
+            try
+            {
+                using var monitor=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    $@"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parts[1]}\{parts[2]}\Device Parameters");
+                if (monitor?.GetValue("EDID") is byte[] {Length:>=128} edid && edid[21]>0 && edid[22]>0)
+                    inches=Math.Sqrt(edid[21]*edid[21]+edid[22]*edid[22])/2.54;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException) { }
+        }
         string key="Monitor"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(device.Id)))[..20];
-        if (Settings.Display == name) { Settings.Display = key; Settings.SaveDisplay(); }
+        Settings.MigrateLegacyPinnedDisplay(name,key);
         return key;
+    }
+
+    internal static DisplayRotation? DisplayModeRotation(uint fields, uint value)
+    {
+        const uint dmDisplayOrientation = 0x80;
+        return (fields & dmDisplayOrientation) != 0 && value <= 3 ? (DisplayRotation)value : null;
+    }
+
+    static DisplayRotation? ReadDisplayRotation(string device)
+    {
+        const int enumCurrentSettings = -1;
+        var mode = new DISPLAYMODE { Size = (ushort)Marshal.SizeOf<DISPLAYMODE>() };
+        return EnumDisplaySettings(device, enumCurrentSettings, ref mode)
+            ? DisplayModeRotation(mode.Fields, mode.DisplayOrientation)
+            : null;
     }
 
     internal static DisplayInfo[] Displays()
@@ -62,9 +83,9 @@ static partial class Native
             if (GetMonitorInfoEx(monitor, ref info))
             {
                 var r = info.rcMonitor;
-                string id = DeviceKey(info.Device);
+                string id = DeviceKey(info.Device,out double inches);
                 int.TryParse(new string(info.Device.Where(char.IsDigit).ToArray()),out int number);
-                list.Add(new(id, new Rect(r.Left, r.Top, r.Right-r.Left, r.Bottom-r.Top), (info.dwFlags & 1) != 0) { Handle = monitor, Number = number, Anchor = Settings.Anchor(id) });
+                list.Add(new(id, new Rect(r.Left, r.Top, r.Right-r.Left, r.Bottom-r.Top), (info.dwFlags & 1) != 0) { Inches = inches, Handle = monitor, Number = number, Rotation = ReadDisplayRotation(info.Device) });
             }
             return true;
         }, default);

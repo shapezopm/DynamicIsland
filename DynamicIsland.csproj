@@ -11,13 +11,17 @@
     <AssemblyName>DynamicIsland</AssemblyName>
     <RootNamespace>DynamicIsland</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.35.0</Version>
+    <Version>1.36.0</Version>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''">shapezopm/DynamicIsland</UpdateRepository>
     <PublishReadyToRun>false</PublishReadyToRun>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
     <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
     <DefaultItemExcludes>$(DefaultItemExcludes);GlassLab/**;out/**;publish/**;backups/**;TestResults/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(SeasonPreviewButton)' == 'true'">
+    <DefineConstants>$(DefineConstants);SEASON_PREVIEW_BUTTON</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IslandComparison)' == 'true'">
@@ -33,7 +37,14 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Gadgets\*.png" LogicalName="Gadgets/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="src/Media/Visuals/GuideRhythm.bin" LogicalName="GuideRhythm.bin" />
+    <EmbeddedResource Include="src/App/WelcomeLanguages.json" LogicalName="WelcomeLanguages.json" />
+    <EmbeddedResource Include="src/App/Locales/*.json" LogicalName="IslandLocales/%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="src\Api\Updates\Notes\*.txt" LogicalName="UpdateNotes/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\Puffy\*.png" LogicalName="Puffy/%(Filename)%(Extension)" />
+    <Resource Include="Assets\Welcome\Envelope.png" />
+    <EmbeddedResource Include="Assets\Welcome\NewYear2027.mp4" LogicalName="Season2027.mp4" />
+    <EmbeddedResource Include="Assets\Welcome\SeasonHello.json" LogicalName="Season2027.Hello.json" />
     <Resource Include="Assets\Discord\*.png" />
     <Resource Include="Assets\Integrations\YandexMusic.png" />
     <EmbeddedResource Include="src\Media\Visuals\PulsePreset.json" LogicalName="DynamicIsland.PulsePreset.json" />
@@ -67,3 +78,5 @@
     <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\GlassLab\GlassLab.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir)GlassLab&quot; -p:NuGetAudit=false" />
   </Target>
 </Project>
+
+

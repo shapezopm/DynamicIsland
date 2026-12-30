@@ -62,20 +62,30 @@ internal sealed class LyricSweep
         return widths;
     }
 
-    internal void Update(double progress, double unsung)
+    internal void Update(double progress, double unsung, Color? sungColor = null)
     {
-        Color color = Colors.Black.WithAlpha(Math.Clamp(unsung, 0, 1));
+        double remainingOpacity = Math.Clamp(unsung, 0, 1);
+        Color baseInk = sungColor.HasValue ? Colors.White : Colors.Black;
+        Color rest = baseInk.WithAlpha(remainingOpacity);
+        Color sung = sungColor.HasValue
+            ? LyricFxPaint.LetterColor(sungColor.Value, Math.Clamp((1 - remainingOpacity) / (1 - KaraokeLyric.ActiveUnsungOpacity), 0, 1))
+            : baseInk;
         double at = Math.Clamp(progress, 0, 1) * _distance;
         for (int i = 0; i < Masks.Length; i++)
         {
-            double from = Math.Clamp(at, 0, Widths[i] + Edge) - Edge;
-            at -= Widths[i] + Edge;
+            double span = Widths[i] + Edge;
+            double from = Math.Clamp(at, 0, span) - Edge;
+            // Keep wrapped rows before/after the front entirely sung/unsung, including glyph overhang.
+            Color leading = sungColor.HasValue && at <= 0 ? rest : sung;
+            Color trailing = sungColor.HasValue && (at >= span - 1e-6 || progress >= 1) ? sung : rest;
+            at -= span;
             var stops = Masks[i].GradientStops;
             double left = Math.Clamp(from / _width, 0, 1);
             double right = Math.Clamp((from + Edge) / _width, 0, 1);
             if (stops[1].Offset != left) stops[1].Offset = left;
             if (stops[2].Offset != right) stops[2].Offset = right;
-            if (stops[2].Color != color) stops[2].Color = stops[3].Color = color;
+            if (stops[0].Color != leading) stops[0].Color = stops[1].Color = leading;
+            if (stops[2].Color != trailing) stops[2].Color = stops[3].Color = trailing;
         }
     }
 }

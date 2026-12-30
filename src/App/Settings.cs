@@ -86,6 +86,8 @@ enum DiscordMusicState
 
 enum IslandMode { Normal, Game, Economy }
 
+public enum KaraokeRailStyle { Ordinary = 0, Md3 = 1, Ios = 2 }
+
 static partial class Settings
 {
     static IslandMode _mode = ResolveMode(Read(nameof(Mode), -1),
@@ -100,6 +102,7 @@ static partial class Settings
     }
     internal static bool GameMode => Mode == IslandMode.Game;
     internal static bool Economy => Mode == IslandMode.Economy;
+    internal static int? GuideGlass {get;set;}
     internal static bool GlassEnabled => Glass && !GameMode;
     static bool _autoUpdate = ReadSwitch(nameof(AutoUpdate), false);
     internal static bool AutoUpdate { get => _autoUpdate; set => Write(nameof(AutoUpdate), _autoUpdate = value); }
@@ -108,21 +111,45 @@ static partial class Settings
     static bool _activities = ReadSwitch(nameof(Activities), false), _autoHide = ReadSwitch(nameof(AutoHide), false);
     internal static bool Activities { get => _activities; set => Write(nameof(Activities), _activities = value); }
     internal static bool AutoHide { get => _autoHide; set => Write(nameof(AutoHide), _autoHide = value); }
-    static bool _karaokeMd3=ReadSwitch(nameof(KaraokeMd3),true);
-    internal static bool KaraokeMd3 { get=>_karaokeMd3; set=>Write(nameof(KaraokeMd3),_karaokeMd3=value); }
+    static KaraokeRailStyle _karaokeRailStyle = ResolveKaraokeRailStyle(Read(nameof(KaraokeRailStyle), -1),
+        ReadSwitch("KaraokeMd3", true));
+
+    internal static KaraokeRailStyle ResolveKaraokeRailStyle(int value, bool legacyMd3) =>
+        Enum.IsDefined((KaraokeRailStyle)value) ? (KaraokeRailStyle)value :
+        legacyMd3 ? KaraokeRailStyle.Md3 : KaraokeRailStyle.Ordinary;
+
+    internal static KaraokeRailStyle KaraokeRailStyle
+    {
+        get => _karaokeRailStyle;
+        set => Write(nameof(KaraokeRailStyle), (int)(_karaokeRailStyle = value));
+    }
     static bool _karaokeProgress = ReadSwitch(nameof(KaraokeProgress),true);
     internal static bool KaraokeProgress { get => _karaokeProgress; set => Write(nameof(KaraokeProgress),_karaokeProgress=value); }
     static bool _alerts = ReadSwitch(nameof(Alerts),true);
     internal static bool Alerts { get => _alerts; set => Write(nameof(Alerts),_alerts=value); }
+    internal static string IconPackOrder
+    {
+        get => Read(nameof(IconPackOrder), "");
+        set => Write(nameof(IconPackOrder), value, RegistryValueKind.String);
+    }
+
+    internal static IslandIconPack MiniIconPack
+    {
+        get => Read(nameof(MiniIconPack), 0) switch
+        {
+            (int)IslandIconPack.Animated => IslandIconPack.Animated,
+            (int)IslandIconPack.Puffy => IslandIconPack.Puffy,
+            _ => IslandIconPack.Dynamic
+        };
+        set => Write(nameof(MiniIconPack), (int)value);
+    }
     static bool _miniProgress = ReadSwitch(nameof(MiniProgress), true);
     internal static bool MiniProgress { get => _miniProgress; set => Write(nameof(MiniProgress), _miniProgress = value); }
     internal static string[] HiddenChannels { get => Read<string[]>(nameof(HiddenChannels), []); set => Write(nameof(HiddenChannels),value,RegistryValueKind.MultiString); }
-    internal static string Display = Read(nameof(Display), "");
     static bool _transparentGlass = ReadSwitch(nameof(TransparentGlass), false);
-    internal static bool TransparentGlass { get => _transparentGlass; set => Write(nameof(TransparentGlass), _transparentGlass = value); }
+    internal static bool TransparentGlass { get => GuideGlass is int mode ? mode==3 : _transparentGlass; set => Write(nameof(TransparentGlass), _transparentGlass = value); }
     static bool _liquidGlass = ReadSwitch(nameof(LiquidGlass), ReadSwitch("Smoke", false));
-    internal static bool LiquidGlass { get => _liquidGlass; set => Write(nameof(LiquidGlass), _liquidGlass = value); }
-    internal static void SaveDisplay() => Write(nameof(Display), Display, RegistryValueKind.String);
+    internal static bool LiquidGlass { get => GuideGlass is int mode ? mode==2 : _liquidGlass; set => Write(nameof(LiquidGlass), _liquidGlass = value); }
 
     const string MainKey = @"Software\DynamicIsland";
 
@@ -131,6 +158,10 @@ static partial class Settings
     const int DefaultScale = 100, DefaultGap = 8;
 
     static bool _lyrics = ReadSwitch(nameof(Lyrics)), _lyricEffects = ReadSwitch(nameof(LyricEffects));
+    static string _customCoverPath=Read(nameof(CustomCoverPath),"");
+    internal static string CustomCoverPath { get=>_customCoverPath; set=>Write(nameof(CustomCoverPath),_customCoverPath=value,RegistryValueKind.String); }
+    static bool _replaceCover=ReadSwitch(nameof(ReplaceCover),false);
+    internal static bool ReplaceCover { get=>_replaceCover; set=>Write(nameof(ReplaceCover),_replaceCover=value); }
     static bool _hideFullscreen = ReadSwitch(nameof(HideFullscreen));
     static bool _rim = ReadSwitch(nameof(Rim)), _appVolume = ReadSwitch(nameof(AppVolume));
     static bool _weather = ReadSwitch(nameof(Weather));
@@ -151,6 +182,8 @@ static partial class Settings
     static bool _dots = ReadSwitch(nameof(Dots), false);
     static bool _lineBar = ReadSwitch(nameof(LineBar));
     static bool _seekWave = ReadSwitch(nameof(SeekWave), false);
+    static bool _seekIos = ReadSwitch(nameof(SeekIos), false);
+    static bool _seekIosMagnifier = ReadSwitch(nameof(SeekIosMagnifier), false);
     // «Под курсором» для полосы-волны: «Размах» включён по умолчанию.
     static bool _seekHoverOn = ReadSwitch(nameof(SeekHoverOn), true);
     static bool _seekWavePulse = ReadSwitch(nameof(SeekWavePulse), ReadSwitch("SeekWaveEcho", false));
@@ -173,9 +206,11 @@ static partial class Settings
     // Цвет полосы трека: по умолчанию белый; -1 — из обложки.
     static int _seekAccent = Read(nameof(SeekAccent), 0xFFFFFF);
     static int _compactTrackAccent = Read(nameof(CompactTrackAccent), 0xFFFFFF);
+    // Keep the compact line white for existing profiles; -1 opts in to cover colors.
+    static int _miniProgressAccent = Read(nameof(MiniProgressAccent), 0xFFFFFF);
     static bool _miniWeatherSeparate = ReadSwitch(nameof(MiniWeatherSeparate), false);
     public static bool MiniWeatherSeparate { get => _miniWeatherSeparate; set => Write(nameof(MiniWeatherSeparate), _miniWeatherSeparate = value); }
-    static MiniComponent _miniComponents = (MiniComponent)Read(nameof(MiniComponents), 3) & MiniComponent.All;
+    static MiniComponent _miniComponents = (MiniComponent)Read(nameof(MiniComponents), (int)(MiniComponent.Hours|MiniComponent.Minutes|MiniComponent.Weather)) & MiniComponent.All;
 
     public static MiniComponent MiniComponents
     {
@@ -200,6 +235,18 @@ static partial class Settings
     {
         get => _seekWave;
         set => Write(nameof(SeekWave), _seekWave = value);
+    }
+
+    internal static bool SeekIos
+    {
+        get => _seekIos;
+        set => Write(nameof(SeekIos), _seekIos = value);
+    }
+
+    internal static bool SeekIosMagnifier
+    {
+        get => _seekIosMagnifier;
+        set => Write(nameof(SeekIosMagnifier), _seekIosMagnifier = value);
     }
 
     public static bool SeekHoverOn
@@ -240,7 +287,7 @@ static partial class Settings
 
     public static bool Glass
     {
-        get => _glass;
+        get => GuideGlass is int mode ? mode!=0 : _glass;
         set => Write(nameof(Glass), _glass = value);
     }
 
@@ -391,6 +438,12 @@ static partial class Settings
     {
         get => _compactTrackAccent < 0 ? null : Color.FromRgb((byte)(_compactTrackAccent >> 16), (byte)(_compactTrackAccent >> 8), (byte)_compactTrackAccent);
         set => Write(nameof(CompactTrackAccent), _compactTrackAccent = value is { } c ? c.R << 16 | c.G << 8 | c.B : -1);
+    }
+
+    internal static Color? MiniProgressAccent
+    {
+        get => _miniProgressAccent < 0 ? null : Color.FromRgb((byte)(_miniProgressAccent >> 16), (byte)(_miniProgressAccent >> 8), (byte)_miniProgressAccent);
+        set => Write(nameof(MiniProgressAccent), _miniProgressAccent = value is { } c ? c.R << 16 | c.G << 8 | c.B : -1);
     }
 
     public static string[] Shelf

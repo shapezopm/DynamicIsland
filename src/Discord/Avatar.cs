@@ -199,6 +199,12 @@ public sealed class Avatar : FrameworkElement
         return moving;
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == IconPackTheme.PackProperty && Status != AvatarStatus.None) InvalidateVisual();
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double size = Math.Min(ActualWidth, ActualHeight);
@@ -253,7 +259,8 @@ public sealed class Avatar : FrameworkElement
 
         double glyph = Math.Round(badge * GlyphShare / 2) * 2;
         VoiceGlyph kind = Status == AvatarStatus.Deafened ? VoiceGlyph.HeadsetOff : VoiceGlyph.MicOff;
-        VoiceIcon.Draw(dc, kind, WarningBrush, middle.X - glyph / 2, middle.Y - glyph / 2, glyph, BadgeStroke);
+        VoiceIcon.Draw(dc, kind, WarningBrush, middle.X - glyph / 2, middle.Y - glyph / 2, glyph, BadgeStroke,
+            pack: IconPackTheme.GetPack(this));
     }
 
     void DrawLetter(DrawingContext dc, Point centre, double radius)

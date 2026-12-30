@@ -71,6 +71,7 @@ public partial class MainWindow
 
     void OnDiscordLink()
     {
+        SyncDucking();
         SyncDiscordTexts();
         _discordLinkChangedAt = _clock.Elapsed;
         TrackDiscordPluginConnection();
@@ -97,7 +98,7 @@ public partial class MainWindow
         _discordAnnouncedLinked = linked;
         if (linked && _discord.IsBridgeConnected) return;
         Notify(linked ? Glyph.Check : Glyph.Minus, linked ? _green : _dim,
-            "Discord", linked ? "Подключён" : "Связь потеряна", key: "discord-link:" + linked,
+            "Discord", linked ? IslandLocale.T("menu.discordConnected","Подключён") : IslandLocale.T("system.lost","Связь потеряна"), key: "discord-link:" + linked,
             isRelevant: () => DiscordActive && linked == _discord.Linked && (!linked || !_discord.IsBridgeConnected),
             mark: linked ? DiscordPlugMark : DiscordUnplugMark);
     }
@@ -105,17 +106,17 @@ public partial class MainWindow
     void SyncDiscordTexts()
     {
         bool linked = DiscordActive && _discord.Linked;
-        if (LoadedPage(View.Menu)) MenuDiscord.Text = !DiscordActive ? "выкл" : _discord.InCall ? "в звонке" : linked ? "подключён" : "ждёт Discord";
+        SyncMenuDiscordLocale();
         if (LoadedPage(View.Discord))
         {
             DiscordDot.Fill = linked ? _green : (Brush)FindResource("Faint");
-            DiscordStatus.Text = !DiscordActive ? "Выключено" : linked ? "Подключён"
-                : _discord.Started ? "Ожидает Discord" : "Подключение не запущено";
+            DiscordStatus.Text = !DiscordActive ? IslandLocale.T("shell.off","Выключено") : linked ? IslandLocale.T("menu.discordConnected","Подключён")
+                : _discord.Started ? IslandLocale.T("menu.discordWaiting","Ожидает Discord") : IslandLocale.T("system.notStarted","Подключение не запущено");
             DiscordStatusMode.Text = !linked ? "" : (_discord.IsRpcConnected, _discord.IsBridgeConnected) switch
             {
-                (true, true) => "Напрямую + плагин",
-                (true, false) => "Напрямую",
-                _ => "Через плагин",
+                (true, true) => IslandLocale.T("system.both","Напрямую + плагин"),
+                (true, false) => IslandLocale.T("system.direct","Напрямую"),
+                _ => IslandLocale.T("system.plugin","Через плагин"),
             };
         }
         RefreshDiscordMessagesPluginHint();
@@ -138,6 +139,7 @@ public partial class MainWindow
 
     void OnDiscordVoice()
     {
+        SyncDucking();
         if (_discord.InCall && _activeNotification?.Key == StartupUpdateNotice)
         {
             _notificationLeaving = true;
@@ -179,8 +181,9 @@ public partial class MainWindow
     {
         if (!Settings.DiscordMoves) return;
         Notify(joined ? Glyph.Plus : Glyph.Minus, joined ? _green : _red, member.Name,
-            joined ? "Зашёл в канал" : "Вышел из канала",
-            mark: joined ? DiscordJoinMark : DiscordLeaveMark, avatar: member.Avatar ?? "");
+            joined ? IslandLocale.T("system.joined","Зашёл в канал") : IslandLocale.T("system.left","Вышел из канала"),
+            mark: joined ? DiscordJoinMark : DiscordLeaveMark, avatar: member.Avatar ?? "",
+            puffyMark: joined ? PuffyRole.DiscordJoined : PuffyRole.DiscordLeft, category: "Messages");
     }
 
     void PromoteVoiceSpeaker()
@@ -242,7 +245,7 @@ public partial class MainWindow
     {
         var avatar = new Avatar { Width = VoiceAvatarSize, Height = VoiceAvatarSize, Source = member.Avatar, Label = member.Name };
         avatar.IsHitTestVisible = true;
-        avatar.ToolTip = member.Self ? member.Name + " (вы)" : member.Name;
+        avatar.ToolTip = member.Self ? IslandLocale.F("system.self","{0} (вы)",member.Name) : member.Name;
         if (VoiceAvatars.Children.Count > 0) avatar.Margin = new Thickness(VoiceAvatarGap, 0, 0, 0);
         _compactAvatars[member.Id] = avatar;
         VoiceAvatars.Children.Add(avatar);
@@ -276,8 +279,8 @@ public partial class MainWindow
     {
         VoiceState voice = _discord.Voice;
         VoiceChannel? channel = voice.Channel;
-        VoiceChannelName.Text = channel?.Name is { Length: > 0 } name ? name : "Звонок";
-        VoiceGuildName.Text = channel?.GuildName ?? "Личный звонок";
+        VoiceChannelName.Text = channel?.Name is { Length: > 0 } name ? name : IslandLocale.T("system.call","Звонок");
+        VoiceGuildName.Text = channel?.GuildName ?? IslandLocale.T("system.privateCall","Личный звонок");
 
         VoiceMembers.Children.Clear();
         _bigAvatars.Clear();
@@ -289,7 +292,7 @@ public partial class MainWindow
         {
             VoiceMembers.Children.Add(new TextBlock
             {
-                Text = "и ещё " + more, FontSize = 12, Foreground = _dim, Height = VoiceMoreHeight,
+                Text = IslandLocale.F("system.more","и ещё {0}",more), FontSize = 12, Foreground = _dim, Height = VoiceMoreHeight,
                 Margin = new Thickness(10, 4, 0, 0),
             });
         }
@@ -333,7 +336,7 @@ public partial class MainWindow
 
         row.Children.Add(new TextBlock
         {
-            Text = member.Self ? member.Name + " (вы)" : member.Name, FontSize = 13.5, FontWeight = FontWeights.Medium,
+            Text = member.Self ? IslandLocale.F("system.self","{0} (вы)",member.Name) : member.Name, FontSize = 13.5, FontWeight = FontWeights.Medium,
             Margin = new Thickness(52, 0, 96, 0), VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
@@ -432,6 +435,7 @@ public partial class MainWindow
         {
             MessageMark.Data = message.Reason switch
             {
+                "role" when IconPackTheme.GetPack(MessageMark) == IslandIconPack.Puffy => PuffyGlyphRole.MentionMark,
                 "mention" or "role" => DiscordMentionMark,
                 "everyone" => DiscordBellMark,
                 _ => DiscordChatMark,
@@ -441,7 +445,7 @@ public partial class MainWindow
             MessageAvatar.Label = message.Author.Name;
             MessageAuthor.Text = message.Author.Name;
             MessageWhere.Text = Where(message);
-            MessageText.Text = Settings.DiscordPreview ? Describe(message) : "Новое сообщение";
+            MessageText.Text = Settings.DiscordPreview ? Describe(message) : IslandLocale.T("system.newMessage","Новое сообщение");
             _messageOpen = () => OpenChat(message.DeepLink);
         }, "discord-message:" + message.Id, () => ShouldShow(message));
     }
@@ -473,10 +477,10 @@ public partial class MainWindow
         if (message.Attachments.Count > 0)
         {
             string first = message.Attachments[0].Name;
-            return message.Attachments.Count > 1 ? $"Вложения: {message.Attachments.Count}" : "Вложение: " + first;
+            return message.Attachments.Count > 1 ? IslandLocale.F("system.attachments","Вложения: {0}",message.Attachments.Count) : IslandLocale.F("system.attachment","Вложение: {0}",first);
         }
-        if (message.Stickers > 0) return "Стикер";
-        return message.Embeds > 0 ? "Ссылка" : "Сообщение";
+        if (message.Stickers > 0) return IslandLocale.T("system.sticker","Стикер");
+        return message.Embeds > 0 ? IslandLocale.T("system.link","Ссылка") : IslandLocale.T("system.message","Сообщение");
     }
 
     static void OpenChat(string link)

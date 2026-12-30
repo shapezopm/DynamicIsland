@@ -6,7 +6,7 @@ namespace DynamicIsland;
 
 internal sealed record WeatherPlace(string Name, double Latitude, double Longitude)
 {
-    internal string DisplayName => WeatherLocation.Coordinates(Name) is not null ? "Выбранное место" : Name.Split(',')[0].Trim();
+    internal string DisplayName => WeatherLocation.Coordinates(Name) is not null ? IslandLocale.T("weather.selectedPlace", "Выбранное место") : Name.Split(',')[0].Trim();
     internal bool Valid => !string.IsNullOrWhiteSpace(Name) && Name.Length <= 180
         && double.IsFinite(Latitude) && double.IsFinite(Longitude)
         && Latitude is >= -90 and <= 90 && Longitude is >= -180 and <= 180;
@@ -42,7 +42,7 @@ internal static class WeatherLocation
     {
         query = query.Trim();
         if (query.Length is < 2 or > 100 || query.Any(char.IsControl)) return [];
-        string url = "https://geocoding-api.open-meteo.com/v1/search?count=6&language=ru&format=json&name=" + Uri.EscapeDataString(query);
+        string url = "https://geocoding-api.open-meteo.com/v1/search?count=6&language=" + Uri.EscapeDataString(IslandLocale.Culture().TwoLetterISOLanguageName) + "&format=json&name=" + Uri.EscapeDataString(query);
         using HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > 64 * 1024) throw new HttpRequestException("Geocoding response too large.");

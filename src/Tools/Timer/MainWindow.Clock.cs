@@ -174,12 +174,14 @@ public partial class MainWindow
         int previousTab = _selectedClockTab;
         if (nextTab == previousTab) return;
 
+        PageIconEntrance.MarkManaged(TimerTabGlyphHost);
         _selectedClockTab = nextTab;
         if (nextTab >= 0 && target != View.ClockSettings && nextTab != Settings.LastClockTab)
             Settings.LastClockTab = nextTab;
         bool animate = SystemParameters.ClientAreaAnimation;
         if (nextTab < 0)
         {
+            PageIconEntrance.Leave(TimerTabGlyphHost);
             ClockNavigation.IsHitTestVisible = false;
             if (!animate)
             {
@@ -199,7 +201,7 @@ public partial class MainWindow
             return;
         }
 
-        SetClockChoiceButtons(ClockTabsRow, nextTab, "Выбрано");
+        SetClockChoiceButtons(ClockTabsRow, nextTab, IslandLocale.T("tool.selected", "Выбрано"));
         if (previousTab < 0)
         {
             bool fresh = ClockNavigation.Visibility != Visibility.Visible;
@@ -227,6 +229,9 @@ public partial class MainWindow
                 ClockNavigationShift.BeginAnimation(TranslateTransform.YProperty, null);
             }
         }
+        // This strip is shared by the Clock screens, not part of their regular
+        // page subtree. Cue only the actual Timer glyph once it is presented.
+        if (previousTab < 0 || nextTab == 1) PageIconEntrance.Present(TimerTabGlyphHost);
         PositionClockTab(animate && previousTab >= 0);
     }
 
@@ -338,6 +343,20 @@ public partial class MainWindow
         _ => ClockAlarmListPage,
     };
 
+    void UpdateAlarmHeaderLocale(ClockAlarmPage page)
+    {
+        ClockAlarmBack.Content = page switch
+        {
+            ClockAlarmPage.Editor => _editingAlarmId is null ? IslandLocale.T("xaml.addAlarm", "НОВЫЙ БУДИЛЬНИК").ToUpper(IslandLocale.Culture()) : IslandLocale.T("time.editAlarm", "ИЗМЕНИТЬ БУДИЛЬНИК").ToUpper(IslandLocale.Culture()),
+            ClockAlarmPage.Repeat => IslandLocale.T("xaml.repeat", "ПОВТОР").ToUpper(IslandLocale.Culture()),
+            ClockAlarmPage.Tone => IslandLocale.T("xaml.sound", "МЕЛОДИЯ").ToUpper(IslandLocale.Culture()),
+            _ => IslandLocale.T("xaml.alarm", "БУДИЛЬНИК").ToUpper(IslandLocale.Culture()),
+        };
+        string save = _editingAlarmId is null ? IslandLocale.T("xaml.addAlarm", "Добавить будильник") : IslandLocale.T("xaml.save", "Сохранить изменения");
+        AutomationProperties.SetName(ClockAlarmSave, save);
+        ClockAlarmSave.ToolTip = save;
+    }
+
     void SetClockAlarmPage(ClockAlarmPage page, bool animate = true)
     {
         ClockAlarmPage previous = _clockAlarmPage;
@@ -346,16 +365,7 @@ public partial class MainWindow
         if (page != ClockAlarmPage.Editor && _textEntryOpen) SetTextEntry(false);
         if (page == ClockAlarmPage.List) _editingAlarmId = null;
         if (_view == View.ClockAlarm) SyncAlarmKeyboard();
-        ClockAlarmBack.Content = page switch
-        {
-            ClockAlarmPage.Editor => _editingAlarmId is null ? "НОВЫЙ БУДИЛЬНИК" : "ИЗМЕНИТЬ БУДИЛЬНИК",
-            ClockAlarmPage.Repeat => "ПОВТОР",
-            ClockAlarmPage.Tone => "МЕЛОДИЯ",
-            _ => "БУДИЛЬНИК",
-        };
-        string save = _editingAlarmId is null ? "Добавить будильник" : "Сохранить изменения";
-        AutomationProperties.SetName(ClockAlarmSave, save);
-        ClockAlarmSave.ToolTip = save;
+        UpdateAlarmHeaderLocale(page);
         ClockAlarmSave.Visibility = page == ClockAlarmPage.Editor ? Visibility.Visible : Visibility.Collapsed;
         ClockAlarmNew.Visibility = _clockAlarmEditing ? Visibility.Collapsed : Visibility.Visible;
 
@@ -415,18 +425,18 @@ public partial class MainWindow
 
     static string ClockAlarmRepeatLabel(ClockAlarmDays days) => days switch
     {
-        ClockAlarmDays.Once => "Однократно",
-        ClockAlarmDays.Daily => "Ежедневно",
-        ClockAlarmDays.Weekdays => "По будням",
-        _ => "По дням",
+        ClockAlarmDays.Once => IslandLocale.T("xaml.once", "Однократно"),
+        ClockAlarmDays.Daily => IslandLocale.T("xaml.daily", "Ежедневно"),
+        ClockAlarmDays.Weekdays => IslandLocale.T("xaml.weekdays", "По будням"),
+        _ => IslandLocale.T("time.workdaysCustom", "По дням"),
     };
 
     static string ClockAlarmToneLabel(AlarmTone tone) => tone switch
     {
-        AlarmTone.Alternate => "Сигнал 2",
-        AlarmTone.Soft => "Сигнал 3",
-        AlarmTone.Silent => "Без звука",
-        _ => "Стандартная",
+        AlarmTone.Alternate => IslandLocale.T("xaml.tone2", "Сигнал 2"),
+        AlarmTone.Soft => IslandLocale.T("xaml.tone3", "Сигнал 3"),
+        AlarmTone.Silent => IslandLocale.T("xaml.silent", "Без звука"),
+        _ => IslandLocale.T("xaml.default", "Стандартная"),
     };
 
     static ClockAlarmDays AlarmDaysOf(Button button) =>
@@ -439,8 +449,8 @@ public partial class MainWindow
         ClockAlarmDeleteAfterRow.Visibility = _draftAlarmDays == ClockAlarmDays.Once ? Visibility.Visible : Visibility.Collapsed;
         ClockAlarmDeleteAfterRow.IsChecked = _draftDeleteAlarm;
         ClockAlarmDeleteAfterSwitch.Set(_draftDeleteAlarm, animate && SystemParameters.ClientAreaAnimation);
-        AutomationProperties.SetName(ClockAlarmRepeatButton, $"Повтор: {ClockAlarmRepeatChoice.Text}");
-        AutomationProperties.SetName(ClockAlarmToneButton, $"Мелодия: {ClockAlarmToneChoice.Text}");
+        AutomationProperties.SetName(ClockAlarmRepeatButton, IslandLocale.T("xaml.repeat", "Повтор") + ": " + ClockAlarmRepeatChoice.Text);
+        AutomationProperties.SetName(ClockAlarmToneButton, IslandLocale.T("xaml.sound", "Мелодия") + ": " + ClockAlarmToneChoice.Text);
         foreach (Button button in ClockAlarmRepeatRows.Children)
             MarkAlarmOption(button, AlarmDaysOf(button) == _draftAlarmDays);
         foreach (Button button in ClockAlarmDaysRow.Children)
@@ -458,7 +468,7 @@ public partial class MainWindow
     void MarkAlarmOption(Button button, bool selected)
     {
         button.Foreground = selected ? _orange : Brushes.White;
-        AutomationProperties.SetItemStatus(button, selected ? "Выбрано" : "");
+        AutomationProperties.SetItemStatus(button, selected ? IslandLocale.T("tool.selected", "Выбрано") : "");
     }
 
     void ClockAlarmOption_Click(object sender, RoutedEventArgs e) =>
@@ -646,11 +656,11 @@ public partial class MainWindow
         Typography.SetNumeralAlignment(timeText, FontNumeralAlignment.Tabular);
         copy.Children.Add(timeText);
         string repeat = ClockAlarmRepeatLabel(alarm.Days);
-        string caption = alarm.Label.Length == 0 ? repeat : alarm.Days == ClockAlarmDays.Once ? alarm.Label : $"{alarm.Label}, {repeat.ToLower(Russian)}";
-        copy.Children.Add(new TextBlock { Text = caption,
+        string caption = alarm.Label.Length == 0 ? repeat : alarm.Days == ClockAlarmDays.Once ? alarm.Label : $"{alarm.Label}, {repeat}";
+        copy.Children.Add(new TextBlock { FlowDirection=LocaleTextFlow(), Language=LocaleXmlLanguage(), Text = caption,
             Foreground = _dim, FontSize = 12, Margin = new Thickness(0, -1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
         var edit = new Button { Style = (Style)FindResource("ClockAlarmRowButton"), Height = 53, Content = copy };
-        AutomationProperties.SetName(edit, $"Изменить будильник {time}, {caption}");
+        AutomationProperties.SetName(edit, IslandLocale.T("time.editAlarm", "Изменить будильник") + ": " + time + ", " + caption);
         edit.Click += (_, _) =>
         {
             if (_clockAlarms.Find(item => item.Id == alarm.Id) is { } current) OpenClockAlarmEditor(current);
@@ -660,7 +670,7 @@ public partial class MainWindow
 
         var switchGlyph = new Toggle { Width = 39, Height = 21 };
         var toggle = new ToggleButton { Style = (Style)FindResource("ClockAlarmSwitch"), Content = switchGlyph };
-        AutomationProperties.SetName(toggle, $"Будильник {time} {alarm.Label}".TrimEnd());
+        AutomationProperties.SetName(toggle, (IslandLocale.T("xaml.alarm", "БУДИЛЬНИК") + ": " + time + " " + alarm.Label).TrimEnd());
         toggle.Checked += ToggleFromRow;
         toggle.Unchecked += ToggleFromRow;
 
@@ -677,7 +687,7 @@ public partial class MainWindow
             Margin = new Thickness(0), Background = Brushes.Transparent, Focusable = true,
             FocusVisualStyle = (Style)FindResource("AlarmFocusVisual"),
             Content = new Icon { Kind = Glyph.Cross, Width = 8, Height = 8, Fill = BrushResource("Faint") } };
-        AutomationProperties.SetName(remove, $"Удалить будильник {time}, {caption}");
+        AutomationProperties.SetName(remove, IslandLocale.T("tool.delete", "Удалить") + ": " + time + ", " + caption);
         remove.Click += (_, _) => RemoveClockAlarm(alarm.Id);
         Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
@@ -793,13 +803,13 @@ public partial class MainWindow
         _alarm.Ring(alarm.Tone, Settings.ClockAlarmFadeIn);
         EnqueueNotification(View.ClockAlarmAlert, ClockAlarmAlertSeconds, () =>
         {
-            AlarmHeading.Text = alarm.Label.Length == 0 ? "БУДИЛЬНИК" : "БУДИЛЬНИК  ·  " + FormatClockAlarm(alarm.Time);
+            AlarmHeading.Text = alarm.Label.Length == 0 ? IslandLocale.T("xaml.alarm", "БУДИЛЬНИК").ToUpper(IslandLocale.Culture()) : IslandLocale.T("xaml.alarm", "БУДИЛЬНИК").ToUpper(IslandLocale.Culture()) + "  ·  " + FormatClockAlarm(alarm.Time);
             ClockAlarmAlertTitle.Text = alarm.Label.Length == 0
                 ? FormatClockAlarm(alarm.Time)
                 : alarm.Label;
             bool snoozable = CanSnoozeClockAlarm(alarm);
             ClockAlarmSnoozeButton.SetVisible(snoozable);
-            ClockAlarmSnoozeButton.Content = $"Через {Settings.ClockSnoozeMinutes} мин";
+            ClockAlarmSnoozeButton.Content = IslandLocale.T("xaml.snoozeFor", "Отложить на") + ": " + TimeUnit("minute", Settings.ClockSnoozeMinutes);
             ClockAlarmAlertActions.Columns = snoozable ? 2 : 1;
             ClockAlertContent.InvalidateMeasure();
             ClockAlertContent.Measure(new Size(ClockAlarmAlertView.Width, double.PositiveInfinity));

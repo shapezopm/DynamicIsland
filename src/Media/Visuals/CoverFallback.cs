@@ -7,11 +7,11 @@ namespace DynamicIsland;
 
 // Last resort when the media session gives no usable thumbnail (some Spotify tracks, video clips, local files).
 // Uses the public Deezer catalogue — the same host the lyrics search already talks to, no key, no account.
-// Only artist and title leave the PC, and only when lyrics search is switched on.
+// Query only the artist and title after the local player sources have failed.
 static partial class CoverFallback
 {
     const int MaxJsonBytes = 256 * 1024, MaxImageBytes = 4 * 1024 * 1024;
-    const string SearchUrl = "https://api.deezer.com/search?limit=5&q=";
+    const string SearchUrl = "https://api.deezer.com/search?limit=12&q=";
 
     static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(6) };
@@ -19,26 +19,34 @@ static partial class CoverFallback
     [GeneratedRegex(@"\s*[\(\[][^\)\]]*[\)\]]")]
     private static partial Regex Brackets();
 
-    internal static async Task<MemoryStream?> FindAsync(string title, string artist, CancellationToken token = default)
+    internal static async Task<MemoryStream?> FindAsync(string title,string artist,CancellationToken token=default,double duration=0)
     {
-        title = Clean(title);
-        artist = Clean(artist);
-        if (title.Length == 0 || title.Length > 200 || artist.Length > 200) return null;
-
-        string[] queries = artist.Length > 0
-            ? [$"artist:\"{artist}\" track:\"{title}\"", $"{artist} {title}"]
-            : [$"track:\"{title}\""];
-        foreach (string query in queries)
+        if(title.Length is 0 or >200 || artist.Length is 0 or >200) return null;
+        var song=LyricsNormalizer.Normalize(title,artist);
+        if(song.Title.Length==0 || song.Artist.Length==0 || LyricsNormalizer.IsPlaceholderArtist(song.Artist)) return null;
+        var queries=new[]{ $"{Clean(artist)} {Clean(title)}", $"{song.Artist} {song.Title}", $"{song.Artist} {song.BaseTitle}" };
+        foreach(string query in queries.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            string? url = await FindCoverUrlAsync(query, title, artist, token).ConfigureAwait(false);
-            if (url is null) continue;
-            MemoryStream? image = await DownloadAsync(url, token).ConfigureAwait(false);
-            if (image is not null) return image;
+            token.ThrowIfCancellationRequested();
+            string? url=await FindCoverUrlAsync(query,song,duration,token).ConfigureAwait(false);
+            if(url==null) continue;
+            var image=await DownloadAsync(url,token).ConfigureAwait(false);
+            if(image!=null) return image;
         }
         return null;
     }
 
-    static async Task<string?> FindCoverUrlAsync(string query, string title, string artist, CancellationToken token)
+    internal static bool Matches(NormalizedLyricsMetadata song,string title,string artist,double seconds,double duration)
+    {
+        if(seconds>0 && duration>0 && Math.Abs(seconds-duration)>Math.Max(5,duration*.035)) return false;
+        var hit=LyricsNormalizer.Normalize(title,artist);
+        return Fold(song.BaseTitle)==Fold(hit.BaseTitle) && Fold(hit.BaseTitle).Length>0 &&
+            song.VersionTags.SequenceEqual(hit.VersionTags,StringComparer.OrdinalIgnoreCase) &&
+            (Fold(song.Artist)==Fold(hit.Artist) ||
+                song.Artist.Split([","," & "," feat. "],StringSplitOptions.TrimEntries).Any(a=>Fold(a)==Fold(hit.Artist) && Fold(a).Length>0));
+    }
+
+    static async Task<string?> FindCoverUrlAsync(string query,NormalizedLyricsMetadata song,double duration,CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, SearchUrl + Uri.EscapeDataString(query));
         request.Headers.UserAgent.ParseAdd(AppVersion.Product);
@@ -56,10 +64,9 @@ static partial class CoverFallback
         foreach (JsonElement hit in hits.EnumerateArray())
         {
             string? name = Text(hit, "artist", "name"), found = Text(hit, "title");
-            // A wrong cover is worse than none: the artist (or, without one, the title) has to agree.
-            bool agrees = artist.Length > 0 ? name is not null && Agree(name, artist) : found is not null && Agree(found, title);
-            if (!agrees) continue;
-            foreach (string size in new[] { "cover_xl", "cover_big", "cover_medium" })
+            double seconds=hit.TryGetProperty("duration",out var time) && time.ValueKind==JsonValueKind.Number ? time.GetDouble() : 0;
+            if(name==null || found==null || !Matches(song,found,name,seconds,duration)) continue;
+            foreach (string size in new[] { "cover_big", "cover_medium", "cover_xl" })
             {
                 string? cover = Text(hit, "album", size);
                 if (cover is not null && Uri.TryCreate(cover, UriKind.Absolute, out Uri? uri)
@@ -104,13 +111,6 @@ static partial class CoverFallback
         foreach (string step in path)
             if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(step, out element)) return null;
         return element.ValueKind == JsonValueKind.String ? element.GetString() : null;
-    }
-
-    static bool Agree(string a, string b)
-    {
-        a = Fold(a);
-        b = Fold(b);
-        return a.Length > 0 && b.Length > 0 && (a == b || a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
     }
 
     static string Fold(string value) => new string(value.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();

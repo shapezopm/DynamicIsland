@@ -110,7 +110,7 @@ public partial class MainWindow
         long seconds = (long)elapsed.TotalSeconds;
         if (seconds == _shownCompactStopwatchSeconds) return;
         _shownCompactStopwatchSeconds = seconds;
-        string text = elapsed.TotalHours >= 100 ? "99ч+" : elapsed.TotalHours >= 1 ? $"{(long)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
+        string text = elapsed.TotalHours >= 100 ? TimeUnit("hour", 99) + "+" : elapsed.TotalHours >= 1 ? $"{(long)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
             : $"{elapsed.Minutes:00}:{elapsed.Seconds:00}";
         bool widthChanged = BubbleStopwatchText.Text.Length != text.Length;
         StopwatchCompactText.Text = BubbleStopwatchText.Text = text;

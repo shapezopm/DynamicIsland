@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using static DynamicIsland.Motion;
 
@@ -19,13 +18,12 @@ public partial class MainWindow
     const double LyricScrollSpeed = 36;
     const double PlayerHeight = 176;
     const double PlayerLyricsHeight = 118;
-    const double PlayerLineGap = 4;
+    const double PlayerLineGap = 4, PlayerReadingInset = 5, PlayerReadingCenter = 35;
     const double UnsungLineOpacity = 0.58;
     const double UnsungLineScale = 0.94;
-    const double UnsungLineBlur = 0.85;
     const double UnsungPartOpacity = 0.80;
     const double LineScrollStagger = 0.04;
-    const int VisibleLineRange = 4, BlurredLineRange = 2;
+    const int VisibleLineRange = 4;
     static readonly TimeSpan LyricBuildBudget = TimeSpan.FromMilliseconds(3);
 
     sealed class PlayerLine(Lyric row, double middle)
@@ -73,7 +71,7 @@ public partial class MainWindow
     LyricsCandidate? _lyricOffsetCandidate;
     string? _lyricOffsetKey;
     int _lyricAdvanceMs;
-    int _playerIndex = -1;
+    int _playerIndex = -1, _playerReadingIndex = -1, _playerFirstPhrase = -1;
     bool _playerHasLyricRoom;
     bool _playerLyricsPending;
     LyricsResult? _playerPresentationResult;
@@ -93,6 +91,7 @@ public partial class MainWindow
     void SyncCompactTrackAccent()
     {
         if (_lyricShowsTitle) _lyricBlock.SetCaptionColor(CompactTrackColor);
+
     }
 
     void TrackLyrics() => _lyrics.Track(_media.Snapshot, Settings.Lyrics);
@@ -111,15 +110,17 @@ public partial class MainWindow
 
     void LyricBox_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        double width = Math.Max(e.NewSize.Width, 2 * LyricFadeEdge);
-        LyricMask.EndPoint = new Point(width, 0);
-        LyricMaskIn.Offset = LyricFadeEdge / width;
-        LyricMaskOut.Offset = 1 - LyricFadeEdge / width;
+        var box=(Canvas)sender;
+        if(box.OpacityMask is not LinearGradientBrush mask)return;
+        double width=Math.Max(e.NewSize.Width,2*LyricFadeEdge);
+        mask.EndPoint=new Point(width,0);
+        mask.GradientStops[1].Offset=LyricFadeEdge/width;
+        mask.GradientStops[2].Offset=1-LyricFadeEdge/width;
     }
 
     void OpenKaraoke_Click(object sender,RoutedEventArgs e)
     {
-        if (_view == View.MediaBig && _media.HasTrack) ShowPanel(Panel.Karaoke);
+        if (!PrivateMusic && _view == View.MediaBig && _media.HasTrack) ShowPanel(Panel.Karaoke);
     }
 
     void UpdateKaraoke()
@@ -130,17 +131,28 @@ public partial class MainWindow
             candidate, out _, out var final);
         var at = LyricTime;
         int current = final.LineAt(lines, at);
-        TimeSpan? end = current >= 0 && current == final.Index ? final.End : null;
+        // Cue selection still follows the source timestamps; the sung fill uses the
+        // same phrase end as the expanded player, not the next cue after a pause.
+        TimeSpan? end = current >= 0 ? TimedLineEnd(lines, current, final, candidate) : null;
         string artist=_media.Artist.Trim();
         string title=string.IsNullOrEmpty(artist) ? _media.Name : $"{artist} — {_media.Name}";
+        var sync=lines.Length>0 && _lyricOffsetKey!=null;
+        KaraokePage.SyncControls.SetVisible(sync);
+        if(sync)
+        {
+            KaraokePage.AdvanceLabel.Text=DescribeAdvance(_lyricAdvanceMs);
+            KaraokePage.Later.IsEnabled=_lyricAdvanceMs > -LyricsOffsetStore.MaximumAdvanceMs;
+            KaraokePage.Earlier.IsEnabled=_lyricAdvanceMs < LyricsOffsetStore.MaximumAdvanceMs;
+        }
         KaraokePage.UpdateTime(_media.Position,_media.Duration);
         KaraokePage.Update(title,_media.Seekable && _media.Duration > TimeSpan.Zero,_lyrics.IsPending,
-            _media.Duration,at,current,lines,end);
+            at,current,lines,end);
         if (_media.IsPlaying && (lines.Length>0 || Settings.KaraokeProgress) && !HiddenByFullscreen && !_sentAway) _seekLoop.Start();
     }
 
     void UpdateLyric(bool snap = false)
     {
+        if (_view != View.Media) _compactTrackCaption = default;
         if (_view == View.Karaoke) { UpdateKaraoke(); return; }
         if (HoldingCallTrack) return;
         if (_view == View.MediaBig) UpdatePlayerLyrics(snap);
@@ -160,10 +172,10 @@ public partial class MainWindow
         if (frozen && wasFrozen && sameLine) return;
         _compactLyricsFrozen = frozen;
 
-        string title = _media.HasTrack ? CleanCompactTrackLabel(_media.Name) : "";
-        string artist = CleanCompactTrackLabel(_media.Artist);
-        if (!CallMediaTitleOnly && title.Length > 0 && artist.Length > 0) title = $"{artist} - {title}";
         string text = index < 0 ? "" : lines[index].Text;
+        string title = string.IsNullOrWhiteSpace(text)
+            ? _compactTrackCaption.Get(_media.HasTrack ? _media.Name : "", titleOnly ? "" : _media.Artist)
+            : "";
         TimeSpan? end = TimedLineEnd(lines, index, _compactFinal, candidateDuration);
         double seconds = end is { } until ? (until.Ticks - (double)at.Ticks) / TimeSpan.TicksPerSecond : 0;
         (string shown, bool named) = CompactCaption(text, title);
@@ -192,9 +204,7 @@ public partial class MainWindow
     internal static (string Text, bool Named) CompactCaption(string lyric, string title) =>
         string.IsNullOrWhiteSpace(lyric) ? (title, true) : (lyric, false);
 
-    static string CleanCompactTrackLabel(string value) =>
-        string.Concat(value.Where(c => c is not ('\u00AD' or '\u200B' or '\u2060' or '\uFEFF')
-            && !char.IsControl(c))).Trim();
+    CompactTrackCaption _compactTrackCaption;
 
     bool _compactCaptionTitleOnly;
 
@@ -208,21 +218,11 @@ public partial class MainWindow
         // Prepare the replacement before hiding the caption that is still visible.
         next.Sweeps = !named;
         ApplyCompactLyricFx(next);
-        next.Show(text, named ? new SolidColorBrush(CompactTrackColor) : Brushes.White, double.PositiveInfinity, Settings.LyricChange);
-        next.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double width = next.DesiredSize.Width;
-        Canvas.SetTop(next, Math.Round((LyricBox.Height - next.DesiredSize.Height) / 2));
-
-        double compactWidth = text.Length == 0
-            ? CompactMediaWidth
-            : Math.Clamp(width + 2 * LyricFadeEdge + LyricInset, CompactMediaWidth, MaxCompactMediaWidth);
-        next.IslandWidth = CallMediaTitleOnly ? CallMediaTitleWidth : compactWidth;
+        var (compactWidth,overflow)=LayoutCompactLine(next,text,
+            named ? new SolidColorBrush(CompactTrackColor) : Brushes.White,Settings.LyricChange,
+            CallMediaTitleOnly ? CallMediaTitleWidth : null);
         CentreLyrics();
-        double box = next.IslandWidth - LyricInset;
-        double overflow = width - (box - 2 * LyricFadeEdge);
         DoubleAnimationUsingKeyFrames? scroll = named && !frozen && overflow > 0 ? CreateLyricScroll(overflow, seconds) : null;
-
-        next.Offset.X = overflow > 0 ? LyricFadeEdge : (box - width) / 2;
         next.Enter(immediate);
         next.Offset.BeginAnimation(TranslateTransform.XProperty, scroll);
         old.Leave(snap);
@@ -241,10 +241,27 @@ public partial class MainWindow
         line.TextEffect = line.Sweeps ? Settings.TextEffect : LyricFx.Off;
     }
 
-    void CentreLyrics()
+    (double Width,double Overflow) LayoutCompactLine(CompactLyric next,string text,Brush brush,LyricChange change,double? fixedWidth=null)
     {
-        LyricA.Centring.X = (MediaView.Width - LyricA.IslandWidth) / 2;
-        LyricB.Centring.X = (MediaView.Width - LyricB.IslandWidth) / 2;
+        next.Show(text,brush,double.PositiveInfinity,change);
+        next.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+        double width=next.DesiredSize.Width;
+        Canvas.SetTop(next,Math.Round((LyricBox.Height-next.DesiredSize.Height)/2));
+        double compactWidth=text.Length==0?CompactMediaWidth:
+            Math.Clamp(width+2*LyricFadeEdge+LyricInset,CompactMediaWidth,MaxCompactMediaWidth);
+        next.IslandWidth=fixedWidth??compactWidth;
+        double box=next.IslandWidth-LyricInset;
+        double overflow=width-(box-2*LyricFadeEdge);
+        next.Offset.X=overflow>0?LyricFadeEdge:(box-width)/2;
+        return (compactWidth,overflow);
+    }
+
+    void CentreLyrics()=>CentreCompactLines(MediaView.Width,LyricA,LyricB);
+
+    static void CentreCompactLines(double width,CompactLyric first,CompactLyric second)
+    {
+        first.Centring.X=(width-first.IslandWidth)/2;
+        second.Centring.X=(width-second.IslandWidth)/2;
     }
 
     void AdvanceCompactLyric()
@@ -312,12 +329,22 @@ public partial class MainWindow
 
     void UpdatePlayerLyrics(bool snap)
     {
+        Visibility opticalEdge = Settings.Mode == IslandMode.Normal && Settings.LyricEffects
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (PlayerLyricTopSoftEdge.Visibility != opticalEdge)
+            PlayerLyricTopSoftEdge.Visibility = PlayerLyricBottomSoftEdge.Visibility = opticalEdge;
+
         LyricsPresentation presentation = RefreshLyricsPresentation();
         SyncLyricAdjust(presentation);
         double candidateDuration = _lyrics.Result.Candidate?.Duration ?? 0;
         LyricsService.Line[] lines = TrimmedOutro(VisibleLyricsLines(presentation, false),
             candidateDuration, out TimeSpan? documentEnd, out _playerFinal);
         bool documentChanged = !ReferenceEquals(lines, _playerLines);
+        if (documentChanged)
+        {
+            _playerBrowseIndex = -1;
+            _playerFirstPhrase = Array.FindIndex(lines, line => !Lyric.IsWordless(line.Text));
+        }
         _playerLines = lines;
 
         bool room = presentation.ShowArea;
@@ -336,7 +363,10 @@ public partial class MainWindow
 
         int count = _playerFinal.Index >= 0 ? Math.Min(lines.Length, _playerFinal.Index + 1) : lines.Length;
         int index = _playerFinal.LineAt(lines, at);
-        int center = Math.Clamp(index, 0, count - 1);
+        // Intro markers remain real timing events, but the first readable phrase
+        // is already at its singing position and size while waiting for the vocal.
+        int follow = Math.Clamp(Math.Max(index, _playerFirstPhrase), 0, count - 1);
+        int center = _playerBrowseIndex < 0 ? follow : Math.Clamp(_playerBrowseIndex, 0, count - 1);
         if (documentChanged || _playerCount != count)
         {
             if (_playerLyricsBuild is not { } pending || !ReferenceEquals(pending.Lines, lines) || pending.Count != count)
@@ -348,33 +378,40 @@ public partial class MainWindow
         bool frozen = _playerFinal.IsComplete(at);
         bool changedMode = frozen != _playerLyricsFrozen;
         _playerLyricsFrozen = frozen;
-        if (frozen && !changedMode && index == _playerIndex && !snap) return;
-        snap |= changedMode;
-        if (index != _playerIndex || !_playerRows.ContainsKey(center))
-            EnsurePlayerLines(center, snap);
+        int was = _playerIndex, previousCenter = _playerReadingIndex, previousFocus = _playerLyricFocusIndex;
+        int focus = follow;
+        bool reframe = center != previousCenter;
+        if (frozen && !changedMode && index == was && !reframe && focus == previousFocus && !snap) return;
+        snap |= changedMode || previousCenter < 0;
+        if (reframe || !_playerRows.ContainsKey(center)) EnsurePlayerLines(center, snap);
         bool lineLive = !frozen && index >= 0 && (index == _playerFinal.Index
             || at < TimedLineEnd(lines, index, _playerFinal, candidateDuration));
-        if (index >= 0)
-            _playerRows[index].Row.SetPlaybackState(current: true, active: lineLive && _media.IsPlaying);
+        if (index != was && _playerRows.TryGetValue(was, out var previous))
+            previous.Row.SetPlaybackState(current: false, active: false);
+        if (_playerRows.TryGetValue(index, out var live))
+            live.Row.SetPlaybackState(current: true, active: lineLive && _media.IsPlaying);
+        if (focus != index && _playerRows.TryGetValue(focus, out var waiting)) waiting.Row.Progress = 0;
         if (!frozen && changedMode) StirLyrics();
-        if (index == _playerIndex && !snap) return;
+        if (index == was && !reframe && focus == previousFocus && !snap) return;
 
         Duration fade = Ms(snap ? 0 : 300);
-        int was = _playerIndex;
         _playerIndex = index;
-        int oldFirst = Math.Max(0, was - BlurredLineRange), oldLast = Math.Min(_playerEnd - 1, was + BlurredLineRange);
-        int newFirst = Math.Max(0, index - BlurredLineRange), newLast = Math.Min(_playerEnd - 1, index + BlurredLineRange);
+        _playerReadingIndex = center;
+        _playerLyricFocusIndex = focus;
         if (frozen)
         {
             PlayerLyricLines.BeginAnimation(OpacityProperty, null);
             PlayerLyricLines.Opacity = 1;
             for (int i = _playerFirst; i < _playerEnd; i++) UpdateRow(i);
-            _playerRows[index].Row.Progress = 1;
+            if (_playerRows.TryGetValue(index, out var last)) last.Row.Progress = 1;
         }
         else
         {
-            for (int i = oldFirst; i <= oldLast; i++) UpdateRow(i);
-            for (int i = newFirst; i <= newLast; i++) if (i < oldFirst || i > oldLast) UpdateRow(i);
+            if (reframe || snap || focus != previousFocus)
+            {
+                UpdateRow(previousFocus);
+                if (focus != previousFocus || snap) UpdateRow(focus);
+            }
             FillSungLine();
         }
         void UpdateRow(int i)
@@ -382,14 +419,29 @@ public partial class MainWindow
             if (i < _playerFirst || i >= _playerEnd) return;
             Lyric row = _playerRows[i].Row;
             if (frozen) row.StopParting();
-            if (i == was && i != index) row.SetPlaybackState(current: false, active: false);
-            if (frozen || i == index || i == was) HighlightLine(row, i == index, fade);
-            if (i != index && Math.Abs(i - index) <= BlurredLineRange && Settings.LyricEffects) BlurLine(row, UnsungLineBlur, fade);
-            else if (i == index || frozen) BlurLine(row, 0, fade);
-            else row.Effect = null;
+            HighlightLine(row, i == focus, fade);
         }
-        double middle = _playerRows[Math.Max(index, 0)].Middle;
-        ScrollPlayerLyrics(PlayerTimedViewport.Height / 2 - middle, Math.Max(was, 0), Math.Max(index, 0), snap);
+        if (reframe || snap)
+            ScrollPlayerLyrics(PlayerReadingOffset(center), Math.Max(previousCenter, 0), center, snap);
+        SyncPlayerLyricsGutter();
+    }
+
+    // Spend the old attribution area below the active line. Two wrapped lines fit;
+    // a short current line keeps its familiar anchor unless the next line needs room.
+    double PlayerReadingOffset(int index)
+    {
+        PlayerLine current = _playerRows[index];
+        // Keep a single baseline centred even when its neighbour wraps.
+        double height = current.Row.DesiredSize.Height;
+        double at = PlayerReadingCenter;
+        if (height > PlayerReadingCenter)
+        {
+            // Reserve one complete preview line below a wrapped opening lyric.
+            double preview = PlayerLineGap + 18 + 4;
+            at = index == 0 ? PlayerTimedViewport.Height - preview - height / 2
+                            : PlayerReadingInset + height / 2;
+        }
+        return at - current.Middle;
     }
 
     LyricsResult CurrentLyricsResult() => LyricsPresentation.IsCurrent(_lyrics.Result, _media.Snapshot)
@@ -408,6 +460,8 @@ public partial class MainWindow
             bool documentChanged = trackChanged || !ReferenceEquals(result.Candidate, _playerDocument);
             if (documentChanged)
             {
+                _playerBrowseIndex = -1;
+                _playerTimedWheelRemainder = _playerOffsetWheelRemainder = 0;
                 PlayerPlainScroll.ScrollToTop();
             }
             // Position/duration updates create a new result but retain the document.
@@ -429,6 +483,7 @@ public partial class MainWindow
             _playerPresentationTrack = result.Track;
             _playerDocument = result.Candidate;
             ApplyLyricsPresentation(_playerPresentation, false, PresentationControls());
+            SyncPlayerLyricsGutter();
             if (!_playerPresentation.ShowArea)
             {
                 _playerLines = [];
@@ -457,19 +512,21 @@ public partial class MainWindow
         bool ordinary = presentation.ShowText || full;
         controls.Host.Visibility = presentation.ShowArea ? Visibility.Visible : Visibility.Collapsed;
         controls.Host.IsHitTestVisible = presentation.ShowArea;
-        controls.Timed.Visibility = presentation.ShowTimed && !full ? Visibility.Visible : Visibility.Collapsed;
+        bool timed = presentation.ShowTimed && !full;
+        controls.Timed.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         controls.Scroll.Visibility = ordinary ? Visibility.Visible : Visibility.Collapsed;
         controls.Scroll.IsHitTestVisible = ordinary;
         // Keep manual scroll on timing-only updates. Text assignments reset WPF's layout/scroll extent.
         string text = ordinary ? presentation.FullText : "";
         if (controls.Text.Text != text) controls.Text.Text = text;
-        controls.Status.Text = full ? "Полный текст" : presentation.StatusText;
+        controls.Status.Text = full ? IslandLocale.T("media.full", "Полный текст") : presentation.StatusText;
         controls.Status.ToolTip = presentation.StatusText;
         controls.Message.Text = presentation.Message;
         controls.Message.Visibility = !presentation.IsSearching && !ordinary && !presentation.ShowTimed
             && presentation.ShowArea ? Visibility.Visible : Visibility.Collapsed;
-        // Attribution stays separate from the playback application and timing quality.
-        string sourceLine = presentation.Credits.Length == 0 ? presentation.Attribution
+        // Synchronized playback gives this row to upcoming lyrics. Keep attribution
+        // in the read-only text presentation and leave the source document untouched.
+        string sourceLine = timed ? "" : presentation.Credits.Length == 0 ? presentation.Attribution
             : presentation.Attribution.Length == 0 ? presentation.Credits
             : presentation.Credits + " · " + presentation.Attribution;
         controls.Source.Text = sourceLine;
@@ -489,19 +546,22 @@ public partial class MainWindow
     void PlayerPlainScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (Native.IsCtrlDown) { Root_MouseWheel(sender, e); return; }
-        HandleLyricsMouseWheel((ScrollViewer)sender, e);
+        if (HandleLyricsMouseWheel((ScrollViewer)sender, e)) RevealPlayerLyricsGutter();
     }
 
     void PlayerPlainScroll_MouseButton(object sender, MouseButtonEventArgs e) => HandleLyricsMouseButton(e);
 
     internal static void HandleLyricsMouseButton(MouseButtonEventArgs e) => e.Handled = true;
 
-    internal static void HandleLyricsMouseWheel(ScrollViewer scroll, MouseWheelEventArgs e)
+    internal static bool HandleLyricsMouseWheel(ScrollViewer scroll, MouseWheelEventArgs e)
     {
-        if (scroll.Visibility != Visibility.Visible) return;
-        scroll.ScrollToVerticalOffset(Math.Clamp(scroll.VerticalOffset - e.Delta / 120d * 36, 0, scroll.ScrollableHeight));
+        if (scroll.Visibility != Visibility.Visible) return false;
+        double target = Math.Clamp(scroll.VerticalOffset - e.Delta / 120d * 36, 0, scroll.ScrollableHeight);
+        bool moving = target != scroll.VerticalOffset;
+        if (moving) scroll.ScrollToVerticalOffset(target);
         // Consume wheel at both bounds too; it must not fall through to the island volume control.
         e.Handled = true;
+        return moving;
     }
 
     void ScrollPlayerLyrics(double to, int was, int index, bool snap)
@@ -566,7 +626,7 @@ public partial class MainWindow
         bool parting = !Settings.GameMode && _hovered && Settings.LyricParting;
         bool overPlayer = parting && _view == View.MediaBig, overCompact = parting && _view == View.Media;
         bool moving = overPlayer && _playerScrolling;
-        int sung = Math.Max(_playerIndex, 0);
+        int sung = Math.Max(_playerReadingIndex, 0);
         for (int i = Math.Max(_playerFirst, sung - VisibleLineRange);
              _playerLyricsBuild is null && !_playerLyricsFrozen && i < _playerEnd && i <= sung + VisibleLineRange; i++)
         {
@@ -615,13 +675,14 @@ public partial class MainWindow
     {
         _playerLyricsBuild = null;
         ShowLyricsPlaceholder(false);
-        _playerIndex = -1;
+        _playerIndex = _playerReadingIndex = _playerLyricFocusIndex = _playerBrowseIndex = -1;
         _playerLyricsFrozen = false;
         _playerScrolling = false;
         _playerAnimatingCount = 0;
         _playerRows.Clear();
         _playerFirst = _playerEnd = _playerCount = 0;
         _playerScroll = 0;
+        SyncPlayerLyricsGutter();
         if (PlayerLyricLines.Children.Count == 0) return;
         PlayerLyricLines.BeginAnimation(OpacityProperty, null);
         PlayerLyricLines.Children.Clear();
@@ -676,14 +737,9 @@ public partial class MainWindow
         double top = 0;
         if (_playerRows.TryGetValue(index + (before ? 1 : -1), out var adjacent))
         {
-            // Keep fragments of neighbouring lines out of the 64-DIP viewport when text wraps.
-            double shorter = Math.Min(row.DesiredSize.Height, adjacent.Row.DesiredSize.Height);
-            double gap = Math.Max(row.DesiredSize.Height, adjacent.Row.DesiredSize.Height) > 18
-                ? Math.Max(PlayerLineGap, (PlayerTimedViewport.Height - shorter) / 2 + 1)
-                : PlayerLineGap;
             top = Canvas.GetTop(adjacent.Row) + (before
-                ? -gap - row.DesiredSize.Height
-                : gap + adjacent.Row.DesiredSize.Height);
+                ? -PlayerLineGap - row.DesiredSize.Height
+                : PlayerLineGap + adjacent.Row.DesiredSize.Height);
         }
         Canvas.SetTop(row, top);
         var line = new PlayerLine(row, top + row.DesiredSize.Height / 2);
@@ -712,11 +768,11 @@ public partial class MainWindow
         if (_playerFirst == _playerEnd) _playerFirst = _playerEnd = first;
         while (_playerFirst > first) AddPlayerLine(--_playerFirst, before: true);
         while (_playerEnd < end) AddPlayerLine(_playerEnd++, before: false);
-        if (!snap && Math.Abs(center - _playerIndex) > VisibleLineRange)
+        if (!snap && Math.Abs(center - _playerReadingIndex) > VisibleLineRange)
         {
             // A long seek should travel one viewport, never thousands of pixels.
-            _playerScroll = PlayerTimedViewport.Height / 2 - _playerRows[center].Middle
-                + Math.Sign(center - _playerIndex) * PlayerTimedViewport.Height;
+            _playerScroll = PlayerReadingOffset(center)
+                + Math.Sign(center - _playerReadingIndex) * PlayerTimedViewport.Height;
             foreach (var line in _playerRows.Values)
             {
                 line.Y.Snap(_playerScroll);
@@ -752,27 +808,6 @@ public partial class MainWindow
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         });
-    }
-
-    void BlurLine(Lyric row, double radius, Duration time)
-    {
-        if (time.TimeSpan == TimeSpan.Zero)
-        {
-            if (row.Effect is BlurEffect old) old.BeginAnimation(BlurEffect.RadiusProperty, null);
-            row.Effect = radius == 0 ? null : new BlurEffect { Radius = radius };
-            return;
-        }
-        if (row.Effect is not BlurEffect blur)
-        {
-            if (radius == 0) return;
-            row.Effect = blur = new BlurEffect { Radius = 0 };
-        }
-        var change = new DoubleAnimation(radius, time);
-        change.Completed += (_, _) =>
-        {
-            if (ReferenceEquals(row.Effect, blur) && blur.Radius < 0.01) row.Effect = null;
-        };
-        blur.BeginAnimation(BlurEffect.RadiusProperty, change);
     }
 
     LyricsService.Line[] _outroFrom = [];

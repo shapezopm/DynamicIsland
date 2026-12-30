@@ -195,7 +195,8 @@ sealed class WeatherService
     public Stage State { get; private set; } = Settings.Weather ? Stage.Loading : Stage.Off;
 
     public Report? Now { get; private set; }
-    public string PlaceName { get; private set; } = WeatherLocation.Read(Settings.WeatherPlace)?.DisplayName ?? "Моё расположение";
+    WeatherPlace? _displayPlace = WeatherLocation.Read(Settings.WeatherPlace);
+    public string PlaceName => _displayPlace?.DisplayName ?? IslandLocale.T("weather.myLocation", "Моё расположение");
 
     public Task SetPlaceAsync(WeatherPlace? place)
     {
@@ -203,7 +204,7 @@ sealed class WeatherService
         Settings.WeatherPlace = place is null ? "" : JsonSerializer.Serialize(place);
         Stop();
         Now = null;
-        PlaceName = place?.DisplayName ?? "Моё расположение";
+        _displayPlace = place;
         _readAgainAt = default;
         if (Cached(place) is { } cached)
         {

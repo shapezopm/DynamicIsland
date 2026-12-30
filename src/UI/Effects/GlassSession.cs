@@ -145,7 +145,7 @@ static class GlassSession
                 }));
             };
             child.Start(); lab=child; child.BeginOutputReadLine();
-        }catch(Exception ex){App.Log(ex);Stop();MessageBox.Show(ex.Message,"Glass Lab");}
+        }catch(Exception ex){App.Log(ex);Stop();MessageBox.Show(IslandLocale.T("settings.glassGenericError", "Не удалось запустить захват фона."),"Glass Lab");}
     }
     static void Apply(double[] a)
     {
@@ -159,7 +159,7 @@ static class GlassSession
         if(needsCapture!=capturing){
             capturing=needsCapture;
             if(!SetWindowDisplayAffinity(Handle,capturing?0x11u:0)){
-                Stop();MessageBox.Show("Не удалось исключить остров из захвата фона.","Glass Lab");return;
+                Stop();MessageBox.Show(IslandLocale.T("settings.glassCaptureError", "Не удалось исключить остров из захвата фона."),"Glass Lab");return;
             }
             background=null;images.Clear();owner.LabMode(capturing);
         }

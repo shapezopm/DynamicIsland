@@ -5,7 +5,7 @@ internal sealed record LyricsPresentation(bool ShowArea, bool ShowTimed, bool Sh
     bool ShowRetry, bool RetryEnabled, bool CanShowFullText, LyricsService.Line[] StableLines)
 {
     static readonly LyricsService.Line[] None = [];
-    public string RetryTooltip { get; init; } = "Повторить поиск текста";
+    public string RetryTooltip { get; init; } = IslandLocale.T("media.retry", "Повторить поиск текста");
     // Авторы текста из строк, которые скрыты в тексте (Lyrics by, Композитор и т. п.). Показываются в строке источника.
     public string Credits { get; init; } = "";
     // Any visible document, plain or timed, can be opened in the big editor.
@@ -34,45 +34,45 @@ internal sealed record LyricsPresentation(bool ShowArea, bool ShowTimed, bool Sh
         bool serverUnavailable = result.ErrorCode is "Http503" or "ProviderCooldown503";
         string status = result.Status switch
         {
-            LyricsStatus.Searching => "Ищем текст…",
-            LyricsStatus.Synced => !timed ? "Позиция воспроизведения недоступна"
-                : result.Track?.PositionQuality == PositionQuality.Estimated ? "Приблизительная синхронизация" : "Текст песни",
-            LyricsStatus.Plain => hiddenPlain ? "Без синхронизации · скрыт" : "Без синхронизации",
-            LyricsStatus.AwaitingVerification => ordinary ? "Позиция воспроизведения недоступна" : "Не хватает данных для выбора текста",
-            LyricsStatus.Instrumental => "Инструментальная запись",
-            LyricsStatus.Ambiguous => "Найдено несколько версий",
-            LyricsStatus.NotFound => "Текст не найден",
-            LyricsStatus.ProviderError => "Не удалось загрузить текст",
-            LyricsStatus.RateLimited => serverUnavailable ? "Источник временно недоступен" : "Поиск временно ограничен",
+            LyricsStatus.Searching => IslandLocale.T("media.search", "Ищем текст…"),
+            LyricsStatus.Synced => !timed ? IslandLocale.T("media.timeMissing", "Позиция воспроизведения недоступна")
+                : result.Track?.PositionQuality == PositionQuality.Estimated ? IslandLocale.T("media.approxSync", "Приблизительная синхронизация") : IslandLocale.T("settings.lyrics","Текст песни"),
+            LyricsStatus.Plain => hiddenPlain ? IslandLocale.T("media.unsyncedHidden", "Без синхронизации · скрыт") : IslandLocale.T("media.unsynced", "Без синхронизации"),
+            LyricsStatus.AwaitingVerification => ordinary ? IslandLocale.T("media.timeMissing", "Позиция воспроизведения недоступна") : IslandLocale.T("media.moreData", "Не хватает данных для выбора текста"),
+            LyricsStatus.Instrumental => IslandLocale.T("media.instrumental", "Инструментальная запись"),
+            LyricsStatus.Ambiguous => IslandLocale.T("media.multiple", "Найдено несколько версий"),
+            LyricsStatus.NotFound => IslandLocale.T("media.notFound", "Текст не найден"),
+            LyricsStatus.ProviderError => IslandLocale.T("media.loadFailed", "Не удалось загрузить текст"),
+            LyricsStatus.RateLimited => serverUnavailable ? IslandLocale.T("media.unavailableSource", "Источник временно недоступен") : IslandLocale.T("media.rateLimited", "Поиск временно ограничен"),
             _ => "",
         };
         string message = result.Status switch
         {
-            LyricsStatus.AwaitingVerification when !ordinary => "Нужны более точные данные о песне. Можно повторить поиск.",
-            LyricsStatus.Plain when hiddenPlain => "Текст без синхронизации найден. Включите «Без синхронизации» в настройках текста, чтобы его показывать.",
-            LyricsStatus.Instrumental => "Для этой записи источник указал инструментальный вариант.",
-            LyricsStatus.Ambiguous => "Пока нельзя точно выбрать версию. Можно повторить поиск.",
-            LyricsStatus.NotFound => "У источника пока нет подходящего текста.",
+            LyricsStatus.AwaitingVerification when !ordinary => IslandLocale.T("media.moreData", "Не хватает данных для выбора текста") + ". " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+            LyricsStatus.Plain when hiddenPlain => IslandLocale.T("media.enableUnsynced", "Чтобы показать текст, включите «Без синхронизации» в настройках текста."),
+            LyricsStatus.Instrumental => IslandLocale.T("media.instrumental", "Инструментальная запись"),
+            LyricsStatus.Ambiguous => IslandLocale.T("media.multiple", "Найдено несколько версий") + ". " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+            LyricsStatus.NotFound => IslandLocale.T("media.notFound", "Текст не найден"),
             LyricsStatus.ProviderError => ErrorMessage(result.ErrorCode),
-            LyricsStatus.RateLimited => enabled ? "Можно повторить поиск текста."
-                : serverUnavailable ? "Источник временно недоступен. Повтор станет доступен автоматически."
-                    : "Источник ограничил частоту поиска. Повтор станет доступен автоматически.",
+            LyricsStatus.RateLimited => enabled ? IslandLocale.T("media.retry", "Повторить поиск текста")
+                : serverUnavailable ? IslandLocale.T("media.unavailableSource", "Источник временно недоступен") + ". " + IslandLocale.T("media.autoRetry", "Повтор станет доступен автоматически.")
+                    : IslandLocale.T("media.rateLimited", "Поиск временно ограничен") + ". " + IslandLocale.T("media.autoRetry", "Повтор станет доступен автоматически."),
             _ => "",
         };
         LyricsCandidate? source = shown && (result.Status is LyricsStatus.Synced or LyricsStatus.Plain or LyricsStatus.Instrumental
             || ordinary) ? result.Candidate : null;
         string attribution = source is not null && !string.IsNullOrWhiteSpace(source.ProviderId)
-            ? "Источник: " + source.ProviderId + (string.IsNullOrWhiteSpace(source.Upstream) ? "" : " · " + source.Upstream) : "";
-        string? tooltip = source?.RecordId is > 0 ? attribution + " · запись №" + source.RecordId : source?.SourceUrl;
+            ? IslandLocale.F("media.source","Источник: {0}",MainWindow.DisplayLyricProvider(source.ProviderId) + (string.IsNullOrWhiteSpace(source.Upstream) ? "" : " · " + source.Upstream)) : "";
+        string? tooltip = source?.RecordId is > 0 ? attribution + " · #" + source.RecordId.Value.ToString(IslandLocale.Culture()) : source?.SourceUrl;
         // Search runs in the background; only an actual document expands the player.
         bool expanded = shown && (timed || ordinary);
-        string retryTooltip = expanded ? "Повторить поиск текста" : status;
+        string retryTooltip = expanded ? IslandLocale.T("media.retry", "Повторить поиск текста") : status;
         if (!enabled && result.Status == LyricsStatus.RateLimited && result.RetryAt is { } deadline)
         {
             DateTimeOffset local = deadline.ToLocalTime();
-            string format = local.Date == now.ToLocalTime().Date ? "HH:mm:ss" : "dd.MM.yyyy HH:mm:ss";
-            retryTooltip = (serverUnavailable ? "Источник недоступен. Повтор после " : "Повтор доступен после ")
-                + local.ToString(format, System.Globalization.CultureInfo.CurrentCulture);
+            string format = local.Date == now.ToLocalTime().Date ? "T" : "G";
+            retryTooltip = (serverUnavailable ? IslandLocale.T("media.unavailableSource","Источник временно недоступен") + ". " : "")
+                + IslandLocale.F("media.retryAfter","Повтор после {0}", local.ToString(format,IslandLocale.Culture()));
         }
         string credits = expanded ? LyricsContentCleaner.Credits(SourceTextForResult(result)) : "";
         return new(expanded, timed, ordinary, searching, status, message, text, attribution, tooltip,
@@ -96,17 +96,17 @@ internal sealed record LyricsPresentation(bool ShowArea, bool ShowTimed, bool Sh
 
     static string ErrorMessage(string? code) => code switch
     {
-        "Http401" or "Http403" => "Источник не разрешил доступ к тексту.",
-        "WebAccessBlocked" or "WebNoLinks" or "WebPageUnreadable" => "Не удалось получить текст Genius. Можно повторить поиск позднее.",
-        "WebBudgetExceeded" => "Веб-поиск занял слишком много времени. Можно искать через браузер.",
-        "NetEaseUnavailable" => "Источник NetEase сейчас недоступен. Можно повторить поиск.",
-        "NetEaseTimeout" => "Источник NetEase не ответил вовремя. Можно повторить поиск.",
-        "YouTubeMusicUnavailable" => "YouTube Music сейчас недоступен. Можно повторить поиск.",
-        "YouTubeMusicTimeout" => "YouTube Music не ответил вовремя. Можно повторить поиск.",
+        "Http401" or "Http403" => IslandLocale.T("media.denied", "Доступ запрещён"),
+        "WebAccessBlocked" or "WebNoLinks" or "WebPageUnreadable" => "Genius" + " · " + IslandLocale.T("media.loadFailed", "Не удалось загрузить текст") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "WebBudgetExceeded" => IslandLocale.T("media.timeout", "Истекло время запроса") + " · " + IslandLocale.T("media.webSearch", "Искать через браузер"),
+        "NetEaseUnavailable" => "NetEase" + " · " + IslandLocale.T("media.unavailableSource", "Источник временно недоступен") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "NetEaseTimeout" => "NetEase" + " · " + IslandLocale.T("media.timeout", "Истекло время запроса") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "YouTubeMusicUnavailable" => "YouTube Music" + " · " + IslandLocale.T("media.unavailableSource", "Источник временно недоступен") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "YouTubeMusicTimeout" => "YouTube Music" + " · " + IslandLocale.T("media.timeout", "Истекло время запроса") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
         "MalformedJson" or "MalformedRecord" or "UnexpectedJsonShape" or "UnexpectedContentType" or "PayloadTooLarge"
-            => "Не удалось прочитать ответ источника. Попробуйте позднее.",
-        "BudgetExceeded" or "RequestTimeout" or "SearchBudgetExceeded" => "Поиск занял слишком много времени. Можно повторить.",
-        "NetworkError" => "Не удалось подключиться к источнику. Проверьте интернет.",
-        _ => "Источник сейчас недоступен. Попробуйте позднее.",
+            => IslandLocale.T("media.badResponse", "Не удалось прочитать ответ источника.") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "BudgetExceeded" or "RequestTimeout" or "SearchBudgetExceeded" => IslandLocale.T("media.timeout", "Истекло время запроса") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
+        "NetworkError" => IslandLocale.T("media.offline", "Не удалось подключиться. Проверьте интернет."),
+        _ => IslandLocale.T("media.unavailableSource", "Источник временно недоступен") + " · " + IslandLocale.T("media.retry", "Повторить поиск текста"),
     };
 }

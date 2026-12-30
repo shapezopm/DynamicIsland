@@ -8,11 +8,56 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <local:RowList>
-            <Button Content="КАРАОКЕ" Style="{DynamicResource BackButton}" Click="Back_Click"/>
-        </local:RowList>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <local:RowList>
+                <Button x:Name="HeaderBack" Content="КАРАОКЕ" local:ShellLocale.Key="media.karaoke" local:ShellLocale.Upper="True" Style="{DynamicResource BackButton}" Click="Back_Click"/>
+            </local:RowList>
+            <!-- The reveal area remains reachable even when its controls are faded out. -->
+            <Border Grid.Column="1" x:Name="HeaderHotspot" Background="Transparent" Margin="4,0,10,4"
+                    VerticalAlignment="Center" MouseEnter="GutterHover" MouseLeave="GutterHover">
+                <StackPanel x:Name="HeaderTools" Orientation="Horizontal" IsHitTestVisible="False"
+                            Opacity="{Binding Opacity, ElementName=Gutter}"
+                            IsKeyboardFocusWithinChanged="HeaderFocusChanged" PreviewKeyDown="HeaderKey"
+                            PreviewMouseDown="HeaderPointer">
+                    <Button x:Name="Follow" Width="26" Height="26" Margin="0,0,5,0" VerticalAlignment="Center"
+                            Visibility="Collapsed" Focusable="True" Style="{DynamicResource IconButton}" Click="Follow_Click"
+                            >
+                        <Border Width="24" Height="24" CornerRadius="12" Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+                            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Dim}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Data="M 14,3 L 14,7 Q 14,10 11,10 L 3,10 M 7,6 L 3,10 L 7,14"/>
+                        </Border>
+                    </Button>
+                    <Border x:Name="SyncControls"
+                            Height="24" VerticalAlignment="Center"
+                            Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="12"
+                            Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Margin="1,0">
+                            <Button x:Name="Later" Style="{DynamicResource LyricOffsetButton}" Focusable="True"
+                                    
+                                    >
+                                <local:Icon Kind="Minus" Width="11" Height="11" Fill="{DynamicResource Dim}"/>
+                            </Button>
+                            <Border Width="1" Height="10" Background="#24FFFFFF"/>
+                            <Button Style="{DynamicResource LyricOffsetButton}" Focusable="True" Width="48" x:Name="OffsetLabel"
+                                    
+                                    >
+                                <TextBlock x:Name="AdvanceLabel"  FontSize="10.5"
+                                           FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+                            </Button>
+                            <Border Width="1" Height="10" Background="#24FFFFFF"/>
+                            <Button x:Name="Earlier" Style="{DynamicResource LyricOffsetButton}" Focusable="True"
+                                    
+                                    >
+                                <local:Icon Kind="Plus" Width="11" Height="11" Fill="{DynamicResource Dim}"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Grid>
         <TextBlock x:Name="Track" Grid.Row="1" Margin="14,0,14,4" TextTrimming="CharacterEllipsis"
                    FontWeight="SemiBold" Foreground="{DynamicResource Dim}" FontSize="13"/>
         <Canvas Grid.Row="2" x:Name="Scroll" Background="Transparent" ClipToBounds="True"
@@ -37,7 +82,7 @@
               Background="Transparent" Opacity="0" IsHitTestVisible="False" Cursor="Hand"
               MouseEnter="GutterHover" MouseLeave="GutterHover" MouseLeftButtonDown="GutterDown"
               MouseMove="GutterMove" MouseLeftButtonUp="GutterUp" LostMouseCapture="GutterHover" PreviewMouseWheel="Scroll_Wheel">
-            <Border Width="3" Background="#24FFFFFF" CornerRadius="2"/>
+            <Border x:Name="GutterTrack" Width="3" Background="#24FFFFFF" CornerRadius="2"/>
             <Border Width="4" x:Name="Thumb" VerticalAlignment="Top" Background="#CFFFFFFF" CornerRadius="2">
                 <Border.RenderTransform><TranslateTransform x:Name="ThumbShift"/></Border.RenderTransform>
             </Border>
@@ -46,17 +91,17 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition/><ColumnDefinition Width="42"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="Elapsed" FontSize="11" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
             <Border x:Name="SeekRail" Grid.Column="1" Background="Transparent" MouseLeftButtonDown="SeekRail_Click"
-                    MouseMove="RailMove" MouseLeftButtonUp="RailUp" LostMouseCapture="RailLost">
-                <Canvas UseLayoutRounding="False" SnapsToDevicePixels="False" IsHitTestVisible="False" ClipToBounds="True">
+                    MouseMove="RailMove" MouseLeftButtonUp="RailUp" GotMouseCapture="RailCaptured" LostMouseCapture="RailLost">
+                <Canvas UseLayoutRounding="False" SnapsToDevicePixels="False" IsHitTestVisible="False">
                     <Border x:Name="Remaining" Height="3" Canvas.Top="13" Background="#60FFFFFF" CornerRadius="2"><Border.RenderTransform><TranslateTransform x:Name="RemainingMove"/></Border.RenderTransform></Border>
                     <Border x:Name="Played" Height="3" Canvas.Top="13" Background="White" CornerRadius="2"/>
                     <Border x:Name="Handle" Height="15" Width="3" Canvas.Top="7" Background="White" CornerRadius="1.5"><Border.RenderTransform><TranslateTransform x:Name="HandleMove"/></Border.RenderTransform></Border>
+                    <local:KaraokeIosThumb x:Name="IosHandle" Width="30" Height="20" Canvas.Top="4.5" Visibility="Collapsed">
+                        <local:KaraokeIosThumb.RenderTransform><TranslateTransform x:Name="IosHandleMove"/></local:KaraokeIosThumb.RenderTransform>
+                    </local:KaraokeIosThumb>
                 </Canvas>
             </Border>
             <TextBlock x:Name="Total" Grid.Column="2" FontSize="11" Foreground="{DynamicResource Dim}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
         </Grid>
-        <Button Height="26" Visibility="Collapsed" Grid.Row="0" HorizontalAlignment="Right" Margin="0,0,14,0" x:Name="Follow" Style="{DynamicResource PlainButton}" Click="Follow_Click">
-            <TextBlock x:Name="Hint" FontSize="12" Foreground="{DynamicResource Dim}"/>
-        </Button>
     </Grid>
 </UserControl>

@@ -37,6 +37,8 @@ public partial class MainWindow
         var page = (FrameworkElement)template.LoadContent();
         PrepareView(page);
         _views.Add(key, page);
+        if (key == View.DiscordVoice)
+            ((Segments)page.FindName("DuckingSegments")).Set(Settings.Ducking, false);
         Host.Children.Insert(1, page);
         if (key == View.Settings && AppProfile.Comparison) AutostartButton.IsEnabled = false;
         switch (key)
@@ -50,18 +52,22 @@ public partial class MainWindow
             case View.BrowserMusicGuide: RefreshBrowserLikesStatus(); break;
             case View.Weather: WireWeatherPane(); PublishWeather(); break;
             case View.Flex: RefreshFlex(); break;
-            case View.Shelf: SyncShelf(); break;
-            case View.MiniSettings: UpdateMiniIsland(DateTime.Now, MiniWeatherReport()); break;
-            case View.RecordSet: SyncRecordSetPage(); break;
+            case View.Shelf: SyncShelf(); SyncShelfPrivacy(); break;
+            case View.IconPacks: WireIconPackPage(page); break;
+            case View.MiniSettings: WireMiniSettings(page); UpdateMiniIsland(DateTime.Now, MiniWeatherReport()); break;
+            case View.Holiday: InitHoliday(page); break;
+            case View.LanguageSettings: WireLanguageSettings(page); break;
+            case View.Smart: SyncSmart(false); break;
+            case View.RecordSet: SyncRecordSetPage(); SyncPrivacyControls(false); break;
             case View.Discord:
             case View.DiscordMessages: SyncDiscordTexts(); break;
-            case View.Look: RefreshLookPage(); SyncAccent(false); break;
+            case View.Look: WireLookCover(page); RefreshLookPage(); SyncAccent(false); break;
             case View.Menu:
                 MenuTimer.Foreground = _timerTint;
                 MenuRecord.Foreground = _recordTint;
                 MenuTimer.Text = TimerText.Text;
                 MenuRecord.Text = RecordText.Text;
-                MenuRecordIcon.Fill = _obs.Recording ? _recordTint : _dim;
+                SyncMenuRecordInk(_obs.Recording);
                 MenuShelf.Text = _shelf.Items.Count > 0 ? _shelf.Items.Count.ToString() : "";
                 SyncMenuClockActivities();
                 MenuAlarm.Text = BubbleAlarmText.Text;
@@ -73,6 +79,8 @@ public partial class MainWindow
         if (key is View.Menu or View.Settings or View.Actions or View.Look or View.LyricsSettings or
             View.Discord or View.DiscordVoice or View.DiscordMessages) UpdateSwitches(false);
         if (key is View.Menu or View.Settings or View.Update) RefreshUpdatePage();
+        if (key==View.Settings) { RefreshSeasonRow(); RefreshLanguageRow(); }
+        ApplyShellLanguage(page,key);
         return page;
     }
     // A template has its own WPF namescope. Resolve named children once,
@@ -290,18 +298,6 @@ public partial class MainWindow
     internal System.Windows.Controls.Button ScreenPickerBack => _lazyScreenPickerBack ??= (System.Windows.Controls.Button)FlexView.FindName(nameof(ScreenPickerBack));
     System.Windows.Controls.Canvas? _lazyDisplayMap;
     internal System.Windows.Controls.Canvas DisplayMap => _lazyDisplayMap ??= (System.Windows.Controls.Canvas)FlexView.FindName(nameof(DisplayMap));
-    System.Windows.Controls.Button? _lazySystemMonitor;
-    internal System.Windows.Controls.Button SystemMonitor => _lazySystemMonitor ??= (System.Windows.Controls.Button)FlexView.FindName(nameof(SystemMonitor));
-    System.Windows.Controls.Button? _lazyPinMonitor;
-    internal System.Windows.Controls.Button PinMonitor => _lazyPinMonitor ??= (System.Windows.Controls.Button)FlexView.FindName(nameof(PinMonitor));
-    System.Windows.Controls.Button? _lazyFollowMonitor;
-    internal System.Windows.Controls.Button FollowMonitor => _lazyFollowMonitor ??= (System.Windows.Controls.Button)FlexView.FindName(nameof(FollowMonitor));
-    System.Windows.Controls.Primitives.ToggleButton? _lazyMainCard;
-    internal System.Windows.Controls.Primitives.ToggleButton MainCard => _lazyMainCard ??= (System.Windows.Controls.Primitives.ToggleButton)FlexView.FindName(nameof(MainCard));
-    System.Windows.Controls.Button? _lazyPositionButton;
-    internal System.Windows.Controls.Button PositionButton => _lazyPositionButton ??= (System.Windows.Controls.Button)FlexView.FindName(nameof(PositionButton));
-    DynamicIsland.Segments? _lazyLayoutPosition;
-    internal DynamicIsland.Segments LayoutPosition => _lazyLayoutPosition ??= (DynamicIsland.Segments)FlexView.FindName(nameof(LayoutPosition));
     System.Windows.Controls.Primitives.UniformGrid? _lazyScreenOptions;
     internal System.Windows.Controls.Primitives.UniformGrid ScreenOptions => _lazyScreenOptions ??= (System.Windows.Controls.Primitives.UniformGrid)FlexView.FindName(nameof(ScreenOptions));
     internal System.Windows.Controls.Grid ActionsView => (System.Windows.Controls.Grid)Page(View.Actions);
@@ -382,8 +378,14 @@ public partial class MainWindow
     internal System.Windows.Controls.Border GlassTiles => _lazyGlassTiles ??= (System.Windows.Controls.Border)LookView.FindName(nameof(GlassTiles));
     System.Windows.Controls.Primitives.UniformGrid? _lazyGlassStrip;
     internal System.Windows.Controls.Primitives.UniformGrid GlassStrip => _lazyGlassStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(GlassStrip));
-    DynamicIsland.Segments? _lazyKaraokeStyle;
-    internal DynamicIsland.Segments KaraokeStyle => _lazyKaraokeStyle ??= (DynamicIsland.Segments)LookView.FindName(nameof(KaraokeStyle));
+    System.Windows.Controls.TextBlock? _lazyKaraokeStyleText;
+    internal System.Windows.Controls.TextBlock KaraokeStyleText => _lazyKaraokeStyleText ??= (System.Windows.Controls.TextBlock)LookView.FindName(nameof(KaraokeStyleText));
+    DynamicIsland.Icon? _lazyKaraokeStyleChevron;
+    internal DynamicIsland.Icon KaraokeStyleChevron => _lazyKaraokeStyleChevron ??= (DynamicIsland.Icon)LookView.FindName(nameof(KaraokeStyleChevron));
+    System.Windows.Controls.Border? _lazyKaraokeStyleTiles;
+    internal System.Windows.Controls.Border KaraokeStyleTiles => _lazyKaraokeStyleTiles ??= (System.Windows.Controls.Border)LookView.FindName(nameof(KaraokeStyleTiles));
+    System.Windows.Controls.Primitives.UniformGrid? _lazyKaraokeStyleStrip;
+    internal System.Windows.Controls.Primitives.UniformGrid KaraokeStyleStrip => _lazyKaraokeStyleStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(KaraokeStyleStrip));
     DynamicIsland.Toggle? _lazyRimSwitch;
     internal DynamicIsland.Toggle RimSwitch => _lazyRimSwitch ??= (DynamicIsland.Toggle)LookView.FindName(nameof(RimSwitch));
     DynamicIsland.Toggle? _lazyMiniProgressSwitch;
@@ -452,28 +454,16 @@ public partial class MainWindow
     internal System.Windows.Controls.Primitives.UniformGrid HoverStrip => _lazyHoverStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(HoverStrip));
     System.Windows.Controls.TextBlock? _lazyAccentText;
     internal System.Windows.Controls.TextBlock AccentText => _lazyAccentText ??= (System.Windows.Controls.TextBlock)LookView.FindName(nameof(AccentText));
+    System.Windows.Controls.Primitives.UniformGrid? _lazySeekAccentStrip;
+    internal System.Windows.Controls.Primitives.UniformGrid SeekAccentStrip => _lazySeekAccentStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(SeekAccentStrip));
+    System.Windows.Controls.Primitives.UniformGrid? _lazyCompactTrackAccentStrip;
+    internal System.Windows.Controls.Primitives.UniformGrid CompactTrackAccentStrip => _lazyCompactTrackAccentStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(CompactTrackAccentStrip));
     DynamicIsland.Icon? _lazyAccentChevron;
     internal DynamicIsland.Icon AccentChevron => _lazyAccentChevron ??= (DynamicIsland.Icon)LookView.FindName(nameof(AccentChevron));
     System.Windows.Controls.Border? _lazyAccentTiles;
     internal System.Windows.Controls.Border AccentTiles => _lazyAccentTiles ??= (System.Windows.Controls.Border)LookView.FindName(nameof(AccentTiles));
     System.Windows.Controls.Primitives.UniformGrid? _lazyAccentStrip;
     internal System.Windows.Controls.Primitives.UniformGrid AccentStrip => _lazyAccentStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(AccentStrip));
-    System.Windows.Controls.TextBlock? _lazySeekAccentText;
-    internal System.Windows.Controls.TextBlock SeekAccentText => _lazySeekAccentText ??= (System.Windows.Controls.TextBlock)LookView.FindName(nameof(SeekAccentText));
-    DynamicIsland.Icon? _lazySeekAccentChevron;
-    internal DynamicIsland.Icon SeekAccentChevron => _lazySeekAccentChevron ??= (DynamicIsland.Icon)LookView.FindName(nameof(SeekAccentChevron));
-    System.Windows.Controls.Border? _lazySeekAccentTiles;
-    internal System.Windows.Controls.Border SeekAccentTiles => _lazySeekAccentTiles ??= (System.Windows.Controls.Border)LookView.FindName(nameof(SeekAccentTiles));
-    System.Windows.Controls.Primitives.UniformGrid? _lazySeekAccentStrip;
-    internal System.Windows.Controls.Primitives.UniformGrid SeekAccentStrip => _lazySeekAccentStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(SeekAccentStrip));
-    System.Windows.Controls.TextBlock? _lazyCompactTrackAccentText;
-    internal System.Windows.Controls.TextBlock CompactTrackAccentText => _lazyCompactTrackAccentText ??= (System.Windows.Controls.TextBlock)LookView.FindName(nameof(CompactTrackAccentText));
-    DynamicIsland.Icon? _lazyCompactTrackAccentChevron;
-    internal DynamicIsland.Icon CompactTrackAccentChevron => _lazyCompactTrackAccentChevron ??= (DynamicIsland.Icon)LookView.FindName(nameof(CompactTrackAccentChevron));
-    System.Windows.Controls.Border? _lazyCompactTrackAccentTiles;
-    internal System.Windows.Controls.Border CompactTrackAccentTiles => _lazyCompactTrackAccentTiles ??= (System.Windows.Controls.Border)LookView.FindName(nameof(CompactTrackAccentTiles));
-    System.Windows.Controls.Primitives.UniformGrid? _lazyCompactTrackAccentStrip;
-    internal System.Windows.Controls.Primitives.UniformGrid CompactTrackAccentStrip => _lazyCompactTrackAccentStrip ??= (System.Windows.Controls.Primitives.UniformGrid)LookView.FindName(nameof(CompactTrackAccentStrip));
     internal System.Windows.Controls.Grid ShelfView => (System.Windows.Controls.Grid)Page(View.Shelf);
     System.Windows.Controls.Button? _lazyShelfClear;
     internal System.Windows.Controls.Button ShelfClear => _lazyShelfClear ??= (System.Windows.Controls.Button)ShelfView.FindName(nameof(ShelfClear));

@@ -25,7 +25,7 @@ public partial class MainWindow
         if (_updater.State != Updater.Stage.Available || _updater.LatestVersion is not { } version
             || _discord.InCall || _panel == Panel.Update) return;
 
-        Notify(Glyph.Update, _orange, "Доступно обновление", $"Версия {version} · Открыть",
+        Notify(Glyph.Update, _orange, IslandLocale.T("system.updateAvailable","Доступно обновление"), IslandLocale.F("system.openVersion","Версия {0} · Открыть",version),
             open: () => ShowPanel(Panel.Update), key: StartupUpdateNotice,
             isRelevant: () => !_discord.InCall && _updater.State == Updater.Stage.Available
                 && _updater.LatestVersion == version && _panel != Panel.Update);
@@ -33,39 +33,47 @@ public partial class MainWindow
 
     void Notify(Glyph icon, SolidColorBrush tint, string title, string text, double seconds = NoticeSeconds, bool force = false, Glyph? from = null, bool warn = false,
         Action? open = null, string? key = null, Func<bool>? isRelevant = null, Geometry? mark = null,
-        string? avatar = null, ImageSource? logo = null, string? actionLabel = null)
+        string? avatar = null, ImageSource? logo = null, string? actionLabel = null, PuffyRole puffyMark = PuffyRole.None,
+        Action? shelf = null, string? category = null)
     {
 
+        if (category != null && PausedNotice(category)) return;
         EnqueueNotification(View.Notice, seconds, () =>
         {
             Color color = tint.Color;
             bool hasIdentity = avatar != null || logo != null;
-            NoticeIcon.SetVisible(mark == null && !hasIdentity);
+            var shownMark = puffyMark != PuffyRole.None && IconPackTheme.GetPack(NoticeIcon) == IslandIconPack.Puffy
+                ? PuffyGlyphRole.NoticeMark(puffyMark) ?? mark : mark;
+            NoticeIcon.SetVisible(shownMark == null && !hasIdentity);
             NoticeAvatar.SetVisible(avatar != null);
             NoticeAvatar.Label = title;
             NoticeAvatar.Source = avatar;
             NoticeLogo.SetVisible(logo != null);
             NoticeLogo.Source = logo;
-            bool markAfterName = avatar != null && mark != null;
+            bool markAfterName = avatar != null && shownMark != null;
             bool showAction = open != null && actionLabel != null;
+            _readyShelf = shelf;
+            DownloadActions.SetVisible(shelf != null);
             NoticeAction.SetVisible(showAction);
             NoticeAction.Content = actionLabel;
-            NoticeCopy.Margin = new Thickness(64, 0, showAction ? 100 : 22, 0);
-            NoticeTitle.MaxWidth = (markAfterName ? 216 : 234) - (showAction ? 78 : 0);
+            NoticeCopy.Margin = new Thickness(64, 0, showAction || shelf != null ? 100 : 22, 0);
+            NoticeTitle.MaxWidth = (markAfterName ? 216 : 234) - (showAction || shelf != null ? 78 : 0);
             NoticeTitleMark.SetVisible(markAfterName);
-            NoticeTitleMark.Data = markAfterName ? mark : null;
+            NoticeTitleMark.Data = markAfterName ? shownMark : null;
             NoticeTitleMark.Fill = tint;
-            NoticeMark.SetVisible(mark != null && !markAfterName);
-            NoticeMark.Data = mark;
+            NoticeMark.SetVisible(shownMark != null && !markAfterName);
+            NoticeMark.Data = shownMark;
             NoticeMark.Stroke = tint;
             NoticeIcon.Kind = icon;
             NoticeIcon.Fill = tint;
             NoticeBack.Background = hasIdentity ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb((byte)(color.A * NoticeBackgroundAlpha), color.R, color.G, color.B));
             NoticeTitle.Text = title;
-            NoticeText.Text = text;
+            _noticeBody = text;
+            _noticeCategory = category;
+            NoticeText.Text = RedactedText();
             _noticeOpen = open;
             AnimateNoticeIcon(icon, from, warn);
-        }, key ?? $"notice:{title}\n{text}", isRelevant, force);
+        }, key ?? $"notice:{title}\n{text}", isRelevant, force, category);
     }
 
     void NoticeAction_Click(object sender, RoutedEventArgs e)
@@ -101,15 +109,15 @@ public partial class MainWindow
         {
             string[] before = was.Tunnels, after = now.Tunnels;
             if (after.Except(before).FirstOrDefault() is { } up)
-                Notify(Glyph.Vpn, _green, "VPN включён", up, from: Glyph.VpnOff);
+                Notify(Glyph.Vpn, _green, IslandLocale.F("system.conFmt","Подключено: {0}","VPN"), up, from: Glyph.VpnOff);
             else if (before.Except(after).FirstOrDefault() is { } down)
-                Notify(Glyph.VpnOff, _dim, "VPN отключён", down, from: Glyph.Vpn);
+                Notify(Glyph.VpnOff, _dim, IslandLocale.F("system.disconFmt","Отключено: {0}","VPN"), down, from: Glyph.Vpn);
             return;
         }
 
         if (now.Link == NetworkService.Link.None)
         {
-            Notify(Glyph.Offline, _red, "Нет сети", "Подключение потеряно", from: Glyph.Wifi);
+            Notify(Glyph.Offline, _red, IslandLocale.T("system.noNetwork","Нет сети"), IslandLocale.T("system.lost","Подключение потеряно"), from: Glyph.Wifi);
             return;
         }
 
@@ -120,9 +128,9 @@ public partial class MainWindow
             NetworkService.Link.Wired => "Ethernet",
             _ when now.Name.Length > 0 => now.Name,
             NetworkService.Link.Wifi => "Wi-Fi",
-            _ => "Мобильная сеть",
+            _ => IslandLocale.T("system.mobile","Мобильная сеть"),
         };
-        if (now.Internet) Notify(icon, _green, title, wifi ? "Wi-Fi подключён" : "Сеть подключена");
-        else Notify(icon, _orange, title, "Без доступа к интернету");
+        if (now.Internet) Notify(icon, _green, title, IslandLocale.F("system.conFmt","Подключено: {0}",wifi ? "Wi-Fi" : IslandLocale.T("system.network","Сеть")));
+        else Notify(icon, _orange, title, IslandLocale.T("system.noInternet","Без доступа к интернету"));
     }
 }

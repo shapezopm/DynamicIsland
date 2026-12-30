@@ -11,8 +11,10 @@ sealed record LiveTask(string Name, string Subtitle, string Value, int? Percent,
 {
     public double Fraction => (Percent??0)/100d;
     public bool CanControl => Steam || Paused.HasValue;
-    public string CommandLabel => (Steam ? Waiting : Paused==true) ? "Продолжить" : "Приостановить";
-    public object Identity => (Browser, DownloadId, Started, AppId, Window, Owner, Name);
+    public string CommandLabel => (Steam ? Waiting : Paused==true) ? IslandLocale.T("welcome.continue","Продолжить") : IslandLocale.T("system.cmdPause","Приостановить");
+    internal string? RunningSubtitle { get; init; }
+    internal string? IdentityName { get; init; }
+    public object Identity => (Browser, DownloadId, Started, AppId, Window, Owner, IdentityName ?? Name);
 }
 
 sealed class ActivityService : IDisposable
@@ -38,6 +40,19 @@ sealed class ActivityService : IDisposable
     int _dirty = 1;
     volatile bool _disposed;
 
+    public event Action<string>? Completed;
+
+    internal void WatchCompletions()
+    {
+        if (SHGetKnownFolderPath(in DownloadsId, 0x4000, IntPtr.Zero, out var folder) == 0) Watch(folder);
+    }
+
+    internal static bool IsCompletedRename(string oldName, string newName)
+    {
+        static bool Partial(string name) => Path.GetExtension(name).ToLowerInvariant() is ".crdownload" or ".part" or ".download";
+        return Partial(oldName) && !Partial(newName) && !newName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool DownloadsChanged => Volatile.Read(ref _dirty) != 0;
 
     public void Dispose()
@@ -57,7 +72,11 @@ sealed class ActivityService : IDisposable
             watcher.Filters.Add("*.download");
             watcher.Created += Changed;
             watcher.Deleted += Changed;
-            watcher.Renamed += Changed;
+            watcher.Renamed += (sender, e) =>
+            {
+                Changed(sender, e);
+                if (!_disposed && IsCompletedRename(e.OldFullPath, e.FullPath)) Completed?.Invoke(e.FullPath);
+            };
             watcher.Error += (_, _) =>
             {
                 if (Interlocked.CompareExchange(ref _watcher, null, watcher) == watcher) watcher.Dispose();
@@ -126,16 +145,16 @@ sealed class ActivityService : IDisposable
         string app = process.ToLowerInvariant();
         string? title = app switch
         {
-            "explorer" => "Файлы",
+            "explorer" => IslandLocale.T("system.files","Файлы"),
             "7zg" or "7zfm" => "7-Zip",
             "winrar" => "WinRAR",
-            "idman" or "fdm" => "Загрузка",
+            "idman" or "fdm" => IslandLocale.T("system.down","Загрузка"),
             _ => null,
         };
         Match match = Progress.Match(caption);
         if (title == null || !match.Success) return null;
         int progress = int.Parse(match.Groups[1].Value);
-        return new(title, caption, progress + "%", progress, IsDownload: app is "idman" or "fdm");
+        return new LiveTask(title, caption, progress + "%", progress, IsDownload: app is "idman" or "fdm") { IdentityName = app };
     }
 
     static bool SameFile(string part,string name)
@@ -186,10 +205,10 @@ sealed class ActivityService : IDisposable
             if(now-changed<=TimeSpan.FromHours(24)) _observed.Add(name);
             else if(!_observed.Contains(name)) continue;
             double megabytes = file.Length / 1048576d;
-            string size = megabytes < 1 ? $"{file.Length / 1024} КБ" :
-                megabytes < 1024 ? $"{megabytes:0.#} МБ" : $"{megabytes / 1024:0.#} ГБ";
+            string size = megabytes < 1 ? IslandLocale.F("system.kb","{0} КБ",file.Length / 1024) :
+                megabytes < 1024 ? IslandLocale.F("system.mb","{0} МБ",megabytes.ToString("0.#",IslandLocale.Culture())) : IslandLocale.F("system.gb","{0} ГБ",(megabytes / 1024).ToString("0.#",IslandLocale.Culture()));
             bool waiting = now - changed > TimeSpan.FromSeconds(5);
-            yield return new(Path.GetFileNameWithoutExtension(file.Name), waiting ? "Пауза или ожидание" : "Загрузка",
+            yield return new(Path.GetFileNameWithoutExtension(file.Name), waiting ? IslandLocale.T("system.waitPause","Пауза или ожидание") : IslandLocale.T("system.down","Загрузка"),
                 size, null, IsDownload: true, Waiting: waiting);
         }
     }

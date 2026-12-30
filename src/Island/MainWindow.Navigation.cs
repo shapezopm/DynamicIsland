@@ -12,6 +12,8 @@ public partial class MainWindow
     {
         if (_cancelMapMove!=null) { _cancelMapMove(); return; }
         if (!CanNavigateBack()) return;
+        if(_panel==Panel.Season)return;
+        if(_panel==Panel.Welcome){BackOrSkipWelcome();return;}
         var e = new RoutedEventArgs();
         if (_panel == Panel.Mixer && MixerPage.BackFromSources()) return;
         if (_panel == Panel.Flex && _layoutIndex >= 0) { ScreenPickerBack_Click(this,e); return; }
@@ -24,15 +26,17 @@ public partial class MainWindow
         if (_panel == Panel.Discord) { DiscordBack_Click(this, e); return; }
         if (_panel == Panel.DiscordPlugin) { DiscordPluginBack_Click(this, e); return; }
         if (_panel == Panel.BrowserMusic) { BrowserMusicBack_Click(this, e); return; }
+        if (_panel == Panel.Holiday && _holidayOpen is { } options) { ToggleHolidayTiles(options); return; }
         if (_panel == Panel.Look && _openLookTiles is { } tiles) { ToggleLookTiles(tiles); return; }
         if (_panel == Panel.Qr && _qrResultOpen) { SetQrResult(false); return; }
         ShowPanel(_panel switch
         {
             Panel.Menu => Panel.Player,
-            Panel.Player => Panel.None,
+            Panel.Holiday or Panel.IconPacks => Panel.Look,
+            Panel.Player or Panel.ClockFace => Panel.None,
             Panel.Activities => Panel.Menu,
-            Panel.Actions or Panel.Update or Panel.LyricsSettings or Panel.Sources or Panel.MiniSettings or Panel.Flex => Panel.Settings,
-            Panel.Integrations => Panel.Actions,
+            Panel.Actions or Panel.Update or Panel.LyricsSettings or Panel.Sources or Panel.MiniSettings or Panel.LanguageSettings or Panel.Flex => Panel.Settings,
+            Panel.Smart or Panel.Integrations => Panel.Actions,
             Panel.BrowserMusicGuide => Panel.BrowserMusic,
             Panel.DiscordVoice or Panel.DiscordMessages => Panel.Discord,
             Panel.Karaoke or Panel.Lyrics or Panel.LyricsSources or Panel.Voice => Panel.Player,

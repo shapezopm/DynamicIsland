@@ -35,6 +35,7 @@ public partial class MainWindow
 
     void OnObsChanged()
     {
+        SyncPrivacy();
         SyncRecord();
         UpdateView();
         UpdateTargets();
@@ -52,14 +53,20 @@ public partial class MainWindow
             Color disc = paused ? _orange.Color.WithAlpha(ResumeDiscAlpha) : Colors.White.WithAlpha(PauseDiscAlpha);
             _recordPauseDisc.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(disc, Ms(300)));
         }
-        RecordBigLabel.Text = paused ? "OBS · Пауза" : "OBS · Запись";
+        RecordBigLabel.Text = paused ? "OBS · " + IslandLocale.T("system.pause","Пауза") : "OBS · " + IslandLocale.T("system.recording","Запись");
         RecordBigLabel.Foreground = paused ? _orange : Brushes.White;
         RecordText.Opacity = BubbleRecordText.Opacity = RecordBigTime.Opacity = paused ? PausedOpacity : 1;
         RecordInfo.Text = DescribeRecording();
-        if (LoadedPage(View.Menu)) MenuRecordIcon.Fill = _obs.Recording ? _recordTint : _dim;
+        if (LoadedPage(View.Menu)) SyncMenuRecordInk(_obs.Recording);
         SyncRecordSetPage();
         _shownRecordSeconds = -1;
         UpdateRecord();
+    }
+
+    void SyncMenuRecordInk(bool recording)
+    {
+        if (recording) MenuRecordIcon.Fill = _recordTint;
+        else MenuRecordIcon.ClearValue(DynamicIsland.Icon.FillProperty);
     }
 
     void SyncRecordSetPage()
@@ -67,10 +74,10 @@ public partial class MainWindow
         if (!LoadedPage(View.RecordSet)) return;
         (string caption, string title) = _obs.State switch
         {
-            ObsService.Link.Ready => (_obs.Scene.Length > 0 ? $"OBS · Сцена «{_obs.Scene}»" : "OBS", _obs.Busy ? "Запускается…" : "Готов к записи"),
-            ObsService.Link.Disabled => ("Инструменты → Настройки сервера WebSocket", "Включите сервер в OBS"),
-            ObsService.Link.Refused => ("Пароль сервера WebSocket не подошёл", "Нет доступа к OBS"),
-            _ => ("", "OBS не запущен"),
+            ObsService.Link.Ready => (_obs.Scene.Length > 0 ? IslandLocale.F("system.scene","OBS · Сцена «{0}»",_obs.Scene) : "OBS", _obs.Busy ? IslandLocale.T("system.starting","Запускается…") : IslandLocale.T("system.recReady","Готов к записи")),
+            ObsService.Link.Disabled => (IslandLocale.T("system.wsMenu","Инструменты → Настройки сервера WebSocket"), IslandLocale.T("system.enableOBS","Включите сервер в OBS")),
+            ObsService.Link.Refused => (IslandLocale.T("system.wsPass","Пароль сервера WebSocket не подошёл"), IslandLocale.T("system.noObs","Нет доступа к OBS")),
+            _ => ("", IslandLocale.T("system.obsNotRun","OBS не запущен")),
         };
         RecordSetCaption.Text = caption;
         RecordSetCaption.SetVisible(caption.Length > 0);
@@ -85,8 +92,8 @@ public partial class MainWindow
 
     string DescribeRecording()
     {
-        string size = _obs.Bytes >= Gigabyte ? (_obs.Bytes / Gigabyte).ToString("0.0") + " ГБ"
-            : _obs.Bytes > 0 ? Math.Round(_obs.Bytes / Megabyte) + " МБ" : "";
+        string size = _obs.Bytes >= Gigabyte ? IslandLocale.F("system.gb","{0} ГБ",(_obs.Bytes / Gigabyte).ToString("0.0",IslandLocale.Culture()))
+            : _obs.Bytes > 0 ? IslandLocale.F("system.mb","{0} МБ",Math.Round(_obs.Bytes / Megabyte)) : "";
         string scene = _obs.Scene.Length > 0 ? $"«{_obs.Scene}»" : "";
         return string.Join(" · ", new[] { size, scene }.Where(part => part.Length > 0));
     }
@@ -122,8 +129,8 @@ public partial class MainWindow
     void OnRecordingSaved(string path, TimeSpan length)
     {
         if (_panel is Panel.Record) _panel = Panel.None;
-        Notify(Glyph.Folder, _red, "Запись сохранена · " + DescribeElapsed(length), Path.GetFileName(path), RecordNoticeSeconds,
-            open: () => ShowInFolder(path));
+        Notify(Glyph.Folder, _red, IslandLocale.F("system.savedRecording","Запись сохранена · {0}",DescribeElapsed(length)), Path.GetFileName(path), RecordNoticeSeconds,
+            open: () => ShowInFolder(path), category: "Recording");
     }
 
     static void ShowInFolder(string path)

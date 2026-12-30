@@ -153,7 +153,7 @@ public partial class MixerView : UserControl
             var grid = new Grid();
             grid.Children.Add(new TextBlock { Text=name, Margin=new Thickness(0,0,58,0), TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center });
             grid.Children.Add(toggle);
-            var button = new Button { Height=40, Style=(Style)FindResource("RowButton"), Content=grid, ToolTip="Показывать в микшере" };
+            var button = new Button { Height=40, Style=(Style)FindResource("RowButton"), Content=grid, ToolTip=IslandLocale.T("system.inMixer","Показывать в микшере") };
             button.Click += (_,_) =>
             {
                 if (!_hidden.Add(name)) _hidden.Remove(name);
@@ -162,7 +162,7 @@ public partial class MixerView : UserControl
             };
             Sources.Children.Add(button);
         }
-        if (names.Length == 0) Sources.Children.Add(new TextBlock { Text="Нет источников",HorizontalAlignment=HorizontalAlignment.Center });
+        if (names.Length == 0) Sources.Children.Add(new TextBlock { Text=IslandLocale.T("system.noSource","Нет источников"),HorizontalAlignment=HorizontalAlignment.Center });
     }
 
     Row[]? _rows;
@@ -209,7 +209,7 @@ public partial class MixerView : UserControl
             var list = await Task.Run(AudioService.ApplicationChannels);
             if (version != _readVersion || _audio != audio || Managing || IsMouseCaptureWithin) return;
             if (audio.TryGetVolume(out float level, out bool muted))
-                list.Insert(0, new(null, "Общая громкость", (int)Math.Round(level * 100), muted));
+                list.Insert(0, new(null, IslandLocale.T("system.master","Общая громкость"), (int)Math.Round(level * 100), muted));
             _channels = list;
             ShowChannels(list);
         }
@@ -241,6 +241,21 @@ public partial class MixerView : UserControl
         foreach (var row in _rows)
             if (row.Channel.ProcessId == channel.ProcessId && row.Name == channel.Name)
                 row.SetPicture(icon);
+    }
+
+    internal void RefreshLocale()
+    {
+        // Refresh already materialized rows only; do not enumerate devices or start a service.
+        if (_rows is not null)
+        {
+            foreach (var row in _rows) if (!row.Channel.ProcessId.HasValue) row.Update(row.Channel with {Name=IslandLocale.T("system.master","Общая громкость")});
+            Hint.Text = Master.Content == null ? IslandLocale.T("system.noOutput","Нет устройства вывода") : _hidden.Count > 0 ? IslandLocale.T("system.checkSources","Проверьте список источников") : IslandLocale.T("system.playApp","Запустите звук в приложении");
+        }
+        foreach (var child in Sources.Children)
+        {
+            if (child is Button button) button.ToolTip = IslandLocale.T("system.inMixer","Показывать в микшере");
+            else if (child is TextBlock empty) empty.Text = IslandLocale.T("system.noSource","Нет источников");
+        }
     }
 
     internal void ShowChannels(List<AudioService.Channel> channels)
@@ -284,7 +299,7 @@ public partial class MixerView : UserControl
         Master.SetVisible(Master.Content != null);
         var apps = rows.Where(r => r.Channel.ProcessId.HasValue).ToArray();
         Apps.ItemsSource = apps;
-        Hint.Text = Master.Content == null ? "Нет устройства вывода" : _hidden.Count > 0 ? "Проверьте список источников" : "Запустите звук в приложении";
+        Hint.Text = Master.Content == null ? IslandLocale.T("system.noOutput","Нет устройства вывода") : _hidden.Count > 0 ? IslandLocale.T("system.checkSources","Проверьте список источников") : IslandLocale.T("system.playApp","Запустите звук в приложении");
         Hint.SetVisible(apps.Length == 0);
         Height = 98 + 42 * Math.Clamp(apps.Length, 1, 6);
     }

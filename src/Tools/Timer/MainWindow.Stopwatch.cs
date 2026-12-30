@@ -173,11 +173,11 @@ public partial class MainWindow
             }
         }
 
-        string mainAction = running ? "Пауза" : elapsed == TimeSpan.Zero ? "Старт" : "Продолжить";
+        string mainAction = running ? IslandLocale.T("time.pause", "Пауза") : elapsed == TimeSpan.Zero ? IslandLocale.T("welcome.start", "Старт") : IslandLocale.T("welcome.continue", "Продолжить");
         AutomationProperties.SetName(ClockStopwatchToggle, mainAction);
         ClockStopwatchToggle.ToolTip = mainAction;
-        ClockStopwatchReset.ToolTip = "Сбросить";
-        ClockStopwatchLap.ToolTip = "Поставить метку";
+        ClockStopwatchReset.ToolTip = IslandLocale.T("xaml.reset", "Сбросить");
+        ClockStopwatchLap.ToolTip = IslandLocale.T("xaml.lap", "Поставить метку");
     }
 
     static void ShowStopwatchAction(Button button, int delay)

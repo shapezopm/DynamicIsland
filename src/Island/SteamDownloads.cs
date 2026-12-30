@@ -10,6 +10,7 @@ sealed class SteamDownloads
     readonly Dictionary<string,(DateTime Time, LiveTask? Task)> _cache = new(StringComparer.OrdinalIgnoreCase);
     DateTime _next;
     int _revision;
+    string? _cachedLocale;
     long _logLength;
     DateTime _logStamp;
     string _tail="";
@@ -17,6 +18,8 @@ sealed class SteamDownloads
 
     internal LiveTask[] Read(DateTime now)
     {
+        var tag = Settings.UiLanguage;
+        if (_cachedLocale != tag) { _cachedLocale = tag; _cache.Clear(); _next = default; }
         if (now < _next && _revision==SteamControl.Revision) return _tasks;
         _revision=SteamControl.Revision;
         _next = now.AddSeconds(3);
@@ -69,7 +72,7 @@ sealed class SteamDownloads
                     int start=tail.LastIndexOf(key+"App update changed : Running Update,",StringComparison.Ordinal);
                     int stop=Math.Max(tail.LastIndexOf(key+"update canceled",StringComparison.Ordinal),tail.LastIndexOf(key+"App update changed : None",StringComparison.Ordinal));
                     if(start<0 || start<=stop || !t.Waiting) continue;
-                    tasks[j]=t with {Waiting=false, Subtitle=t.Subtitle.Replace("Пауза","Загрузка")};
+                    tasks[j]=t with {Waiting=false, Subtitle=t.RunningSubtitle ?? t.Subtitle};
                 }
             }
         }
@@ -87,7 +90,10 @@ sealed class SteamDownloads
         bool running = (flags & (256 | 1048576)) != 0;
         if (!running && (flags & 1024) == 0) return null;
         int percent = (int)Math.Clamp(Math.Ceiling(100d * done / total),0,99);
-        string Size(long bytes) => bytes >= 1073741824 ? $"{bytes/1073741824d:0.##} ГБ" : $"{bytes/1048576d:0.#} МБ";
-        return new(name, $"Steam · {(running ? "Загрузка" : "Пауза")} · {Size(done)} из {Size(total)}", $"{percent}%", percent, true, !running, Steam:true,AppId:Number("appid"));
+        string Size(long bytes) => bytes >= 1073741824 ? IslandLocale.F("system.gb","{0} ГБ",(bytes/1073741824d).ToString("0.##",IslandLocale.Culture())) : IslandLocale.F("system.mb","{0} МБ",(bytes/1048576d).ToString("0.#",IslandLocale.Culture()));
+        var sizes = Size(done) + " / " + Size(total);
+        var active = "Steam · " + IslandLocale.T("system.down","Загрузка") + " · " + sizes;
+        var subtitle = running ? active : "Steam · " + IslandLocale.T("system.pause","Пауза") + " · " + sizes;
+        return new LiveTask(name,subtitle,$"{percent}%",percent,true,!running,Steam:true,AppId:Number("appid")) { RunningSubtitle = active };
     }
 }
